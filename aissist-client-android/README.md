@@ -26,15 +26,16 @@ The phone needs to reach the server. With Tailscale (`tailscale serve --bg 8000`
 
 | Screen | |
 |---|---|
-| **Today** | Headline, weather, and the day's items grouped by category. Swipe a card right for 👍 or left for 👎, or tap it for details, reason chips and a comment. Pull to refresh. |
+| **Today** | Headline, weather, and the day's items in a random order that stays the same all day. Swipe a card right for 👍 or left for 👎. Tap it for the detail view, then swipe left/right to page through the other items. **Filter** (bottom) narrows the list to one interest; the red *Stop filter* pill at the top clears it. Pull to refresh. |
 | **Archive** | Every past digest, with search and filters (liked, category). Works offline. |
 | **Interests** | What aissist looks for. Add, edit, reorder, switch off. **Preview** shows what an interest would find today. |
-| **Settings** | About you (free text the LLM reads), location, daily digest time, language, notifications, and *What aissist knows about me*: the taste profile learned from your feedback. |
+| **Detail view** | Summary, why it was picked, and any extras your requests asked for (an abstract, a YouTube video, tickets). Reason chips, a comment, and *Ask aissist to add something to items like this*, which saves a standing request. |
+| **Settings** | About you (free text the LLM reads), location, daily digest time, language, notifications, *What aissist knows about me* (the taste profile learned from your feedback), and *Your requests* (turn standing requests on or off, add or remove them). |
 
 ## How feedback gets to the server
 
 - A rating, chip or comment is saved on the phone first and queued in a Room outbox. It is sent right away when the phone is online, and otherwise by WorkManager once there is a network. Nothing is lost offline.
-- Passive signals: a card counts as *seen* after it has been at least 60% on screen for 1.5 s. Opening the detail sheet, tapping the link, time spent in the sheet, and "Not interested" are also recorded.
+- Passive signals: a card counts as *seen* after it has been at least 60% on screen for 1.5 s. In the detail view, an item that stays on screen for 3 s or more counts as *opened*, with the time spent; a shorter look while paging counts as *seen*. Tapping a link and "Not interested" are also recorded.
 - `SyncWorker` runs about every 3 hours, and again 20 minutes after your digest time. It flushes the outbox, fetches new items, and posts one notification when today's digest arrives.
 
 ## Code map (`app/src/main/java/com/aissist/app/`)

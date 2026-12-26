@@ -5,9 +5,13 @@ import com.aissist.app.data.api.DigestSummaryDto
 import com.aissist.app.data.api.FeedbackBatchDto
 import com.aissist.app.data.api.FeedbackEventDto
 import com.aissist.app.data.api.FeedbackInDto
+import com.aissist.app.data.api.InstructionDto
+import com.aissist.app.data.api.InstructionInDto
 import com.aissist.app.data.api.ItemsPageDto
 import com.aissist.app.data.db.chips
+import com.aissist.app.data.db.links
 import com.aissist.app.data.db.toEntity
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -53,6 +57,31 @@ class ApiModelsTest {
         assertTrue(e.seen && e.opened)
         assertFalse(e.linkClicked)
         assertEquals(emptyList<String>(), page.items[1].toEntity().chips())
+    }
+
+    @Test fun itemExtrasSurviveTheCache() {
+        val page = AppJson.decodeFromJsonElement(ItemsPageDto.serializer(), sample["items_page"]!!)
+        val gig = page.items[0]
+        assertEquals("About the band", gig.detailsTitle)
+        assertEquals(1, gig.links.size)
+        assertEquals("video", gig.links[0].kind)
+        val e = gig.toEntity()
+        assertEquals(gig.links, e.links())
+        assertEquals("A trio from Jaffa playing old Bessarabian tunes.", e.details)
+        val plain = page.items[1].toEntity()
+        assertNull(plain.linksJson)
+        assertEquals(emptyList<Any>(), plain.links())
+        assertEquals(emptyList<Any>(), plain.copy(linksJson = "not json").links())
+    }
+
+    @Test fun decodesRequests() {
+        val list = AppJson.decodeFromJsonElement(ListSerializer(InstructionDto.serializer()), sample["instructions"]!!)
+        val r = list.single()
+        assertEquals("Live music", r.interestTitle)
+        assertTrue(r.enabled)
+        // A global request leaves interest_id out entirely.
+        val body = AppJson.encodeToJsonElement(InstructionInDto.serializer(), InstructionInDto("Add the abstract")).jsonObject
+        assertEquals(setOf("text"), body.keys)
     }
 
     @Test fun decodesDigestWithWeather() {

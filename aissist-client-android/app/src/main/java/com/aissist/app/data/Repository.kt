@@ -7,6 +7,9 @@ import com.aissist.app.data.api.FeedbackBatchDto
 import com.aissist.app.data.api.FeedbackEventDto
 import com.aissist.app.data.api.FeedbackInDto
 import com.aissist.app.data.api.GeocodeDto
+import com.aissist.app.data.api.InstructionDto
+import com.aissist.app.data.api.InstructionInDto
+import com.aissist.app.data.api.InstructionPatchDto
 import com.aissist.app.data.api.InterestDto
 import com.aissist.app.data.api.InterestInDto
 import com.aissist.app.data.api.InterestPatchDto
@@ -32,9 +35,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonNull
 import retrofit2.HttpException
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLException
 
 data class SyncResult(val newItems: Int, val latest: DigestEntity?)
 
@@ -168,6 +175,14 @@ class Repository(
         if (!r.isSuccessful) throw HttpException(r)
     }
     suspend fun preview(id: Int): PreviewDto = apis.api().preview(id)
+    suspend fun instructions(): List<InstructionDto> = apis.api().instructions()
+    suspend fun createInstruction(body: InstructionInDto): InstructionDto = apis.api().createInstruction(body)
+    suspend fun setInstructionEnabled(id: Int, enabled: Boolean): InstructionDto =
+        apis.api().patchInstruction(id, InstructionPatchDto(enabled = enabled))
+    suspend fun deleteInstruction(id: Int) {
+        val r = apis.api().deleteInstruction(id)
+        if (!r.isSuccessful) throw HttpException(r)
+    }
     suspend fun tasteProfile(): TasteProfileDto = apis.api().tasteProfile()
     suspend fun refreshTasteProfile() {
         apis.api().refreshTasteProfile()
@@ -223,7 +238,14 @@ class Repository(
                 422 -> "The server didn't accept that: check the fields"
                 else -> "Server error ${e.code()}"
             }
-            is IOException -> "Can't reach the server. Is Tailscale on?"
+            // Network failures name their cause, with the system's own message on a second line.
+            is UnknownHostException ->
+                "Can't find the server's name. Check the address and that Tailscale is on.\n${e.message}"
+            is SSLException ->
+                "The secure connection failed. Use the full https://<machine>.<tailnet>.ts.net address.\n${e.message}"
+            is ConnectException -> "Nothing answered at that address and port.\n${e.message}"
+            is SocketTimeoutException -> "The server didn't answer in time. Is Tailscale on?\n${e.message}"
+            is IOException -> "Can't reach the server. Is Tailscale on?\n${e.javaClass.simpleName}: ${e.message}"
             else -> e.message ?: e.javaClass.simpleName
         }
     }

@@ -38,6 +38,11 @@ interface AissistApi {
     @GET("api/v1/runs/latest") suspend fun latestRun(): JsonElement
     @POST("api/v1/runs") suspend fun startRun(): Response<JsonObject>
 
+    @GET("api/v1/instructions") suspend fun instructions(): List<InstructionDto>
+    @POST("api/v1/instructions") suspend fun createInstruction(@Body body: InstructionInDto): InstructionDto
+    @PATCH("api/v1/instructions/{id}") suspend fun patchInstruction(@Path("id") id: Int, @Body body: InstructionPatchDto): InstructionDto
+    @DELETE("api/v1/instructions/{id}") suspend fun deleteInstruction(@Path("id") id: Int): Response<Unit>
+
     @GET("api/v1/taste-profile") suspend fun tasteProfile(): TasteProfileDto
     @POST("api/v1/taste-profile/refresh") suspend fun refreshTasteProfile(): Response<JsonObject>
 }

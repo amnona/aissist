@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.automirrored.filled.Subject
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ThumbDown
@@ -61,6 +63,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.aissist.app.data.db.ItemEntity
+import com.aissist.app.data.db.links
 import com.aissist.app.ui.common.BrokenImages
 import com.aissist.app.ui.common.Categories
 import com.aissist.app.ui.common.CategoryPill
@@ -205,6 +208,7 @@ fun ItemCard(item: ItemEntity, onClick: () -> Unit, onRate: (Int) -> Unit, modif
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                ExtrasMarker(item, accent)
                 Text(
                     listOfNotNull(item.sourceName, item.interestTitle).distinct().joinToString(" · "),
                     style = MaterialTheme.typography.labelMedium,
@@ -216,6 +220,18 @@ fun ItemCard(item: ItemEntity, onClick: () -> Unit, onRate: (Int) -> Unit, modif
             }
         }
     }
+}
+
+/** A small hint that the detail view has extras a standing request asked for (a video, an abstract). */
+@Composable
+private fun ExtrasMarker(item: ItemEntity, tint: Color) {
+    val hasVideo = remember(item.linksJson) { item.links().any { youTubeId(it.url) != null || it.kind == "video" } }
+    val icon = when {
+        hasVideo -> Icons.Filled.PlayCircle
+        item.details != null || item.linksJson != null -> Icons.AutoMirrored.Filled.Subject
+        else -> return
+    }
+    Icon(icon, null, tint = tint, modifier = Modifier.padding(end = 6.dp).size(16.dp))
 }
 
 @Composable

@@ -18,7 +18,19 @@ from .auth import current_user
 from .config import get_settings
 from .context import new_feedback_count
 from .db import get_session
-from .models import Feedback, FeedbackEvent, Interest, Item, Run, TasteProfileVersion, User, as_utc, iso, utcnow
+from .models import (
+    Feedback,
+    FeedbackEvent,
+    Instruction,
+    Interest,
+    Item,
+    Run,
+    TasteProfileVersion,
+    User,
+    as_utc,
+    iso,
+    utcnow,
+)
 from .pipeline import local_today, preview_interest, run_digest
 from .profile import refresh_profile
 from .scheduler import Scheduler
@@ -31,9 +43,13 @@ from .schemas import (
     FeedbackResult,
     FeedbackState,
     GeocodeResult,
+    InstructionIn,
+    InstructionOut,
+    InstructionPatch,
     InterestIn,
     InterestOut,
     InterestPatch,
+    ItemLink,
     ItemOut,
     ItemsPage,
     PreviewOut,
@@ -91,10 +107,21 @@ def item_outs(s: Session, items: list[Item]) -> list[ItemOut]:
                 interest_title=titles.get(i.interest_id), title=i.title, summary=i.summary,
                 why_relevant=i.why_relevant, category=i.category, url=i.url, source_name=i.source_name,
                 image_url=i.image_url, event_start=i.event_start, event_end=i.event_end, location=i.location,
+                details_title=i.details_title, details=i.details, links=item_links(i.links),
                 relevance=i.relevance, urgency=i.urgency, rank=i.rank, created_at=iso(i.created_at) or "",
                 feedback=feedback_state(fbs.get(i.id)))
         for i in items
     ]
+
+
+def item_links(raw: list | None) -> list[ItemLink]:
+    out: list[ItemLink] = []
+    for d in raw or []:
+        try:
+            out.append(ItemLink.model_validate(d))
+        except ValueError:
+            continue  # a malformed stored link must not break the whole digest
+    return out
 
 
 def run_out(r: Run) -> RunOut:
@@ -260,6 +287,9 @@ def delete_interest(interest_id: int, user: User = Depends(current_user), s: Ses
     for item in s.exec(select(Item).where(Item.interest_id == i.id)).all():
         item.interest_id = None
         s.add(item)
+    # Requests limited to this interest go with it (detaching would make them apply everywhere).
+    for ins in s.exec(select(Instruction).where(Instruction.interest_id == i.id)).all():
+        s.delete(ins)
     s.delete(i)
     s.commit()
 
@@ -276,7 +306,7 @@ async def preview(interest_id: int, user: User = Depends(current_user),
     return PreviewOut(
         candidates=[CandidateOut(id=c.id, title=c.title, url=c.url, published=c.published,
                                  source_name=c.source_name) for c in cands],
-        items=[{k: v for k, v in it.items() if k != "dedupe_key"} for it in items],
+        items=[{k: v for k, v in it.items() if k not in ("dedupe_key", "enrich_query")} for it in items],
         note=note,
     )
 
@@ -350,6 +380,77 @@ async def start_run(request: Request, user: User = Depends(current_user), s: Ses
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "daily manual refresh limit reached")
     request.app.state.scheduler.spawn(run_digest(user.id, "manual"), f"manual-{user.id}")
     return {"status": "started"}
+
+
+def instruction_out(ins: Instruction, titles: dict[int, str]) -> InstructionOut:
+    assert ins.id is not None
+    return InstructionOut(id=ins.id, text=ins.text, interest_id=ins.interest_id,
+                          interest_title=titles.get(ins.interest_id) if ins.interest_id is not None else None,
+                          source_item_id=ins.source_item_id, enabled=ins.enabled,
+                          created_at=iso(ins.created_at) or "")
+
+
+def _interest_titles(s: Session, user: User) -> dict[int, str]:
+    rows = s.exec(select(Interest).where(Interest.user_id == user.id)).all()
+    return {i.id: i.title for i in rows if i.id is not None}
+
+
+@router.get("/instructions", response_model=list[InstructionOut])
+def list_instructions(user: User = Depends(current_user), s: Session = Depends(get_session)) -> list[InstructionOut]:
+    rows = s.exec(select(Instruction).where(Instruction.user_id == user.id)
+                  .order_by(Instruction.created_at.desc())).all()  # type: ignore[attr-defined]
+    titles = _interest_titles(s, user)
+    return [instruction_out(r, titles) for r in rows]
+
+
+@router.post("/instructions", response_model=InstructionOut, status_code=status.HTTP_201_CREATED)
+def create_instruction(body: InstructionIn, user: User = Depends(current_user),
+                       s: Session = Depends(get_session)) -> InstructionOut:
+    if body.interest_id is not None:
+        _owned_interest(s, user, body.interest_id)
+    if body.source_item_id is not None:
+        item = s.get(Item, body.source_item_id)
+        if item is None or item.user_id != user.id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "item not found")
+    assert user.id is not None
+    ins = Instruction(user_id=user.id, text=body.text.strip(), interest_id=body.interest_id,
+                      source_item_id=body.source_item_id)
+    s.add(ins)
+    s.commit()
+    s.refresh(ins)
+    return instruction_out(ins, _interest_titles(s, user))
+
+
+def _owned_instruction(s: Session, user: User, instruction_id: int) -> Instruction:
+    ins = s.get(Instruction, instruction_id)
+    if ins is None or ins.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "request not found")
+    return ins
+
+
+@router.patch("/instructions/{instruction_id}", response_model=InstructionOut)
+def patch_instruction(instruction_id: int, body: InstructionPatch, user: User = Depends(current_user),
+                      s: Session = Depends(get_session)) -> InstructionOut:
+    ins = _owned_instruction(s, user, instruction_id)
+    data = body.model_dump(exclude_unset=True)
+    if data.get("interest_id") is not None:
+        _owned_interest(s, user, data["interest_id"])
+    for k, v in data.items():
+        if k == "enabled" and v is None:
+            continue
+        setattr(ins, k, v.strip() if isinstance(v, str) else v)
+    ins.updated_at = utcnow()
+    s.add(ins)
+    s.commit()
+    s.refresh(ins)
+    return instruction_out(ins, _interest_titles(s, user))
+
+
+@router.delete("/instructions/{instruction_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_instruction(instruction_id: int, user: User = Depends(current_user),
+                       s: Session = Depends(get_session)) -> None:
+    s.delete(_owned_instruction(s, user, instruction_id))
+    s.commit()
 
 
 @router.get("/taste-profile", response_model=TasteProfileOut)

@@ -18,6 +18,7 @@ from sqlmodel import select
 
 from . import context, db
 from .config import get_settings
+from .enrich import enrich_items
 from .llm import LLMClient, LLMError, Usage
 from .models import Interest, Item, Run, ShownKey, User, as_utc, utcnow
 from .schemas import CuratedItem, CuratedList, DigestOrder
@@ -55,9 +56,18 @@ def _parse_iso(value: str | None) -> datetime | None:
         return None
 
 
+def _text_or_none(value: str | None, limit: int) -> str | None:
+    value = (value or "").strip()
+    return value[:limit] if value else None
+
+
 def guard_items(curated: list[CuratedItem], candidates: list[Candidate], interest: Interest,
-                today: date) -> list[dict[str, Any]]:
-    """Keep only items backed by a real candidate; fix URLs; drop past events and weak picks."""
+                today: date, *, allow_extras: bool = False) -> list[dict[str, Any]]:
+    """Keep only items backed by a real candidate; fix URLs; drop past events and weak picks.
+
+    allow_extras: the user has standing requests for this interest, so the requested details
+    text and the enrichment search query are kept (otherwise they are dropped as noise).
+    """
     by_id = {c.id: c for c in candidates}
     by_url = {normalize_url(c.url): c for c in candidates if c.url}
     used: set[str] = set()
@@ -102,6 +112,9 @@ def guard_items(curated: list[CuratedItem], candidates: list[Candidate], interes
             "relevance": relevance,
             "urgency": it.urgency,
             "dedupe_key": key,
+            "details_title": _text_or_none(it.details_title, 60) if allow_extras and it.details else None,
+            "details": _text_or_none(it.details, 2000) if allow_extras else None,
+            "enrich_query": _text_or_none(it.enrich_query, 300) if allow_extras else None,
         })
     out.sort(key=lambda d: d["relevance"], reverse=True)
     return out[: interest.max_items]
@@ -225,7 +238,9 @@ async def process_interest(interest: Interest, user: User, fctx: FetchContext, s
         return out
     with db.session() as s:
         user_ctx = context.user_context(s, user, interest)
-    system, prompt = context.curation_prompt(interest, user, today_ctx, user_ctx, cands, res.notes)
+        assert user.id is not None
+        requests = context.standing_requests(s, user.id, interest.id)
+    system, prompt = context.curation_prompt(interest, user, today_ctx, user_ctx, cands, res.notes, requests)
     if show_prompt:
         show_prompt(f"\n{'=' * 30} {interest.title} {'=' * 30}\n[system]\n{system}\n\n[user]\n{prompt}\n")
     if dry_run:
@@ -238,7 +253,7 @@ async def process_interest(interest: Interest, user: User, fctx: FetchContext, s
         out.usage.add(e.usage)
         return out
     out.usage.add(usage)
-    out.items = guard_items(curated.items, cands, interest, fctx.today)
+    out.items = guard_items(curated.items, cands, interest, fctx.today, allow_extras=bool(requests))
     return out
 
 
@@ -335,13 +350,17 @@ async def _run(user_id: int, trigger: str, *, dry_run: bool, show_prompt: Callab
 
         headline, ordered, u = await final_pass(llm, user, today_ctx, items, titles)
         usage.add(u)
+        with db.session() as s:
+            requests_by_interest = {i.id: context.standing_requests(s, user_id, i.id) for i in interests}
+        usage.add(await enrich_items(llm, user, settings, ordered, requests_by_interest))
         await enrich_images(http, ordered, source_types)
 
         with db.session() as s:
             run = s.get(Run, run.id)
             assert run is not None
             for rank, it in enumerate(ordered):
-                s.add(Item(user_id=user_id, run_id=run.id, digest_date=today, rank=rank, **it))
+                fields = {k: v for k, v in it.items() if k != "enrich_query"}
+                s.add(Item(user_id=user_id, run_id=run.id, digest_date=today, rank=rank, **fields))
                 s.add(ShownKey(user_id=user_id, dedupe_key=it["dedupe_key"]))
             run.headline = headline
             run.weather = weather.today_json() if weather else None

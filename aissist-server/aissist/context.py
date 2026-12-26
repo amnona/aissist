@@ -14,13 +14,14 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import case, func, or_
 from sqlmodel import Session, select
 
-from .models import Feedback, Interest, Item, User, as_utc, utcnow
+from .models import Feedback, Instruction, Interest, Item, User, as_utc, utcnow
 from .sources.base import Candidate
 from .sources.weather import WeatherInfo
 
 MAX_EXAMPLES = 25
 MAX_IGNORED = 15
 MAX_RECENT_TITLES = 60
+MAX_REQUESTS = 20
 SECTION_LIMITS = {"profile": 4000, "examples": 4500, "ignored": 1500, "recent": 3000, "about": 1500}
 
 
@@ -141,6 +142,13 @@ def recent_titles(s: Session, user_id: int, interest_id: int | None, days: int =
     return list(s.exec(q).all())
 
 
+def standing_requests(s: Session, user_id: int, interest_id: int | None) -> list[str]:
+    """Enabled requests for this interest: the global ones plus those limited to it."""
+    q = select(Instruction.text).where(Instruction.user_id == user_id, Instruction.enabled == True)  # noqa: E712
+    q = q.where(or_(Instruction.interest_id.is_(None), Instruction.interest_id == interest_id))  # type: ignore[union-attr]
+    return list(s.exec(q.order_by(Instruction.created_at).limit(MAX_REQUESTS)).all())  # type: ignore[arg-type]
+
+
 def user_context(s: Session, user: User, interest: Interest) -> str:
     assert user.id is not None
     parts: list[str] = []
@@ -183,18 +191,32 @@ time is unknown leave event_start null. Use ISO 8601 with the local offset.
 - Write in {language}. Title ≤ 80 characters, specific (names, places). Summary: 2–3 concrete \
 sentences (what, who, when, where). why_relevant: one short line tying it to the user's taste.
 - relevance is calibrated: 0.9+ only for near-perfect matches, below 0.4 means don't include it.
-- urgency: "today" if it happens or needs action today, "soon" if within ~7 days, else "fyi"."""
+- urgency: "today" if it happens or needs action today, "soon" if within ~7 days, else "fyi".
+- details_title, details and enrich_query stay null unless a standing request asks for them."""
+
+REQUESTS_RULES = """
+Standing requests: the user asked for extra content on some kinds of items (listed under "# Standing requests"). For each item a request fits:
+- If the requested text is in the candidate or research notes (e.g. an abstract, a programme), put it in details (verbatim or lightly trimmed, up to ~1200 characters) with a short details_title such as "Abstract".
+- If it needs something that is not in the material (e.g. a video or recording of the artist, a paper's abstract that was not given), set enrich_query to a short, specific web search query that would find it (names, venue, title). Otherwise leave enrich_query null.
+- Never make the requested content up."""
 
 
 def curation_prompt(interest: Interest, user: User, today_ctx: str, user_ctx: str,
-                    candidates: list[Candidate], notes: str) -> tuple[str, str]:
+                    candidates: list[Candidate], notes: str,
+                    requests: list[str] | None = None) -> tuple[str, str]:
     system = CURATOR_SYSTEM.format(max_items=interest.max_items, language=user.language)
+    if requests:
+        system += "\n" + REQUESTS_RULES
     lines = [
         "# Today", today_ctx, "",
         user_ctx, "",
         f"# Interest: {interest.title}   (source type: {interest.source_type})",
         interest.description.strip() or "(no extra description)", "",
     ]
+    if requests:
+        lines += ["# Standing requests (apply each one to the items it fits)"]
+        lines += [f"- {r.strip()}" for r in requests]
+        lines.append("")
     if notes.strip():
         lines += ["# Research notes", _clip(notes.strip(), 8000), ""]
     if candidates:

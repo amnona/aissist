@@ -14,16 +14,18 @@ from sqlmodel import select
 from . import db
 from .auth import hash_token, new_token
 from .config import get_settings
-from .models import Interest, Run, User, iso
+from .models import Instruction, Interest, Run, User, iso
 from .schemas import InterestIn, UserPatch, validate_source_config
 
 app = typer.Typer(help="aissist server administration", no_args_is_help=True)
 user_app = typer.Typer(help="Manage users", no_args_is_help=True)
 interests_app = typer.Typer(help="Manage a user's interests", no_args_is_help=True)
 profile_app = typer.Typer(help="Taste profiles", no_args_is_help=True)
+requests_app = typer.Typer(help="Standing requests (extras to add to items)", no_args_is_help=True)
 app.add_typer(user_app, name="user")
 app.add_typer(interests_app, name="interests")
 app.add_typer(profile_app, name="profile")
+app.add_typer(requests_app, name="requests")
 
 
 def _logging(verbose: bool = False) -> None:
@@ -150,6 +152,50 @@ def interests_list(user: str = typer.Option(..., "--user")) -> None:
         for i in s.exec(select(Interest).where(Interest.user_id == u.id).order_by(Interest.position)).all():
             flag = "" if i.enabled else " (disabled)"
             typer.echo(f"{i.id:3d}  [{i.source_type:14s}] {i.title}{flag}  max={i.max_items}  {i.source_config}")
+
+
+@requests_app.command("list")
+def requests_list(user: str = typer.Option(..., "--user")) -> None:
+    u = _get_user(user)
+    with db.session() as s:
+        titles = {i.id: i.title for i in s.exec(select(Interest).where(Interest.user_id == u.id)).all()}
+        rows = s.exec(select(Instruction).where(Instruction.user_id == u.id).order_by(Instruction.id)).all()
+    if not rows:
+        typer.echo("(no standing requests)")
+    for r in rows:
+        scope = titles.get(r.interest_id, "?") if r.interest_id is not None else "all interests"
+        typer.echo(f"{r.id:>3}  {'on ' if r.enabled else 'off'}  [{scope}]  {r.text}")
+
+
+@requests_app.command("add")
+def requests_add(text: str, user: str = typer.Option(..., "--user"),
+                 interest: int | None = typer.Option(None, "--interest", help="limit to this interest id")) -> None:
+    u = _get_user(user)
+    assert u.id is not None
+    with db.session() as s:
+        if interest is not None:
+            i = s.get(Interest, interest)
+            if i is None or i.user_id != u.id:
+                typer.secho(f"no interest {interest} for {user}", fg="red", err=True)
+                raise typer.Exit(1)
+        r = Instruction(user_id=u.id, text=text.strip(), interest_id=interest)
+        s.add(r)
+        s.commit()
+        s.refresh(r)
+    typer.echo(f"added request {r.id}")
+
+
+@requests_app.command("remove")
+def requests_remove(request_id: int, user: str = typer.Option(..., "--user")) -> None:
+    u = _get_user(user)
+    with db.session() as s:
+        r = s.get(Instruction, request_id)
+        if r is None or r.user_id != u.id:
+            typer.secho(f"no request {request_id} for {user}", fg="red", err=True)
+            raise typer.Exit(1)
+        s.delete(r)
+        s.commit()
+    typer.echo(f"removed request {request_id}")
 
 
 @app.command("run")

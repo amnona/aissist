@@ -1,6 +1,7 @@
 package com.aissist.app.data.db
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -12,7 +13,10 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import com.aissist.app.data.api.AppJson
 import com.aissist.app.data.api.ItemDto
+import com.aissist.app.data.api.ItemLinkDto
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.coroutines.flow.Flow
 
 const val CHIP_SEP = "\u001F"
@@ -46,7 +50,16 @@ data class ItemEntity(
     val opened: Boolean = false,
     val linkClicked: Boolean = false,
     val dismissed: Boolean = false,
+    // Added in schema 2: extras that a standing request asked for.
+    val detailsTitle: String? = null,
+    val details: String? = null,
+    val linksJson: String? = null,
 )
+
+private val LinkList = ListSerializer(ItemLinkDto.serializer())
+
+fun ItemEntity.links(): List<ItemLinkDto> =
+    linksJson?.let { runCatching { AppJson.decodeFromString(LinkList, it) }.getOrNull() }.orEmpty()
 
 fun ItemEntity.chips(): List<String> = if (reasonChips.isEmpty()) emptyList() else reasonChips.split(CHIP_SEP)
 
@@ -57,6 +70,8 @@ fun ItemDto.toEntity() = ItemEntity(
     location = location, relevance = relevance, urgency = urgency, rank = rank, createdAt = createdAt,
     rating = feedback.rating, comment = feedback.comment, reasonChips = feedback.reasonChips.joinToString(CHIP_SEP),
     seen = feedback.seen, opened = feedback.opened, linkClicked = feedback.linkClicked, dismissed = feedback.dismissed,
+    detailsTitle = detailsTitle, details = details,
+    linksJson = links.takeIf { it.isNotEmpty() }?.let { AppJson.encodeToString(LinkList, it) },
 )
 
 @Entity(tableName = "digests")
@@ -146,7 +161,12 @@ interface OutboxDao {
     suspend fun clear()
 }
 
-@Database(entities = [ItemEntity::class, DigestEntity::class, OutboxEntity::class], version = 1, exportSchema = true)
+@Database(
+    entities = [ItemEntity::class, DigestEntity::class, OutboxEntity::class],
+    version = 2,
+    exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun items(): ItemDao
     abstract fun digests(): DigestDao

@@ -11,6 +11,7 @@ from sqlmodel import Field, SQLModel
 SOURCE_TYPES = ("web_search", "rss", "arxiv", "pubmed", "weather_alerts", "knowledge")
 CATEGORIES = ("music", "science", "event", "weather", "garden", "news", "other")
 URGENCIES = ("today", "soon", "fyi")
+LINK_KINDS = ("video", "audio", "article", "tickets", "other")
 
 
 def utcnow() -> datetime:
@@ -94,11 +95,30 @@ class Item(SQLModel, table=True):
     event_start: str | None = None  # ISO 8601 with offset, as given by the source
     event_end: str | None = None
     location: str | None = None
+    details_title: str | None = None  # e.g. "Abstract": extra content a standing request asked for
+    details: str | None = None
+    links: list | None = Field(default=None, sa_column=Column(JSON))  # [{label, url, kind}], all from real sources
     relevance: float = 0.5
     urgency: str = "fyi"
     rank: int = 0
     dedupe_key: str = Field(index=True)
     created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class Instruction(SQLModel, table=True):
+    """A standing request about what to add to items, e.g. "for seminars, include the abstract".
+
+    interest_id None means it applies to every interest (the text itself usually says which items).
+    """
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    interest_id: int | None = Field(default=None, foreign_key="interest.id", index=True)
+    source_item_id: str | None = None  # the item it was written on, if any
+    text: str
+    enabled: bool = True
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
 
 
 class Feedback(SQLModel, table=True):

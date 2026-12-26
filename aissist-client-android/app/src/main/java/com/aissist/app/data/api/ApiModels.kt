@@ -94,6 +94,13 @@ data class FeedbackStateDto(
 )
 
 @Serializable
+data class ItemLinkDto(
+    val label: String,
+    val url: String,
+    val kind: String = "other",
+)
+
+@Serializable
 data class ItemDto(
     val id: String,
     @SerialName("run_id") val runId: Int = 0,
@@ -110,6 +117,9 @@ data class ItemDto(
     @SerialName("event_start") val eventStart: String? = null,
     @SerialName("event_end") val eventEnd: String? = null,
     val location: String? = null,
+    @SerialName("details_title") val detailsTitle: String? = null,
+    val details: String? = null,
+    val links: List<ItemLinkDto> = emptyList(),
     val relevance: Double = 0.5,
     val urgency: String = "fyi",
     val rank: Int = 0,
@@ -192,6 +202,31 @@ data class TasteProfileDto(
     @SerialName("updated_at") val updatedAt: String? = null,
     @SerialName("new_feedback_since_update") val newFeedback: Int = 0,
     val versions: Int = 0,
+)
+
+/** A standing request: something aissist should add to items, e.g. "for seminars, include the abstract". */
+@Serializable
+data class InstructionDto(
+    val id: Int,
+    val text: String,
+    @SerialName("interest_id") val interestId: Int? = null,
+    @SerialName("interest_title") val interestTitle: String? = null,
+    @SerialName("source_item_id") val sourceItemId: String? = null,
+    val enabled: Boolean = true,
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class InstructionInDto(
+    val text: String,
+    @SerialName("interest_id") val interestId: Int? = null,
+    @SerialName("source_item_id") val sourceItemId: String? = null,
+)
+
+@Serializable
+data class InstructionPatchDto(
+    val text: String? = null,
+    val enabled: Boolean? = null,
 )
 
 @Serializable

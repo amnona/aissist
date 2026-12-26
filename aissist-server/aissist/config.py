@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     # Web search engine for the server tool: auto | native | exa | firecrawl | parallel | perplexity
     aissist_search_engine: str = "exa"
     aissist_search_max_results: int = 8
+    # Standing requests ("for concerts, add a video of the artist") can need one extra web search
+    # per item. At most this many items per run get one; each costs roughly 1-2 cents.
+    aissist_max_enrichments: int = 6
+    aissist_enrich_max_results: int = 5
 
     # Storage / serving
     aissist_db: str = str(SERVER_DIR / "aissist.db")

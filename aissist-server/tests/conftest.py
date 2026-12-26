@@ -11,7 +11,7 @@ from aissist.auth import hash_token
 from aissist.config import get_settings
 from aissist.llm import Citation, SearchResult, Usage
 from aissist.models import Interest, User
-from aissist.schemas import CuratedItem, CuratedList, DigestOrder
+from aissist.schemas import CuratedItem, CuratedList, DigestOrder, Enrichment
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -56,7 +56,7 @@ def make_interest(user: User, **kw: Any) -> Interest:
 def curated(**kw: Any) -> CuratedItem:
     base = dict(candidate_id="c1", title="T", summary="S", why_relevant="W", category="science", url=None,
                 source_name=None, image_url=None, event_start=None, event_end=None, location=None,
-                relevance=0.8, urgency="fyi")
+                relevance=0.8, urgency="fyi", details_title=None, details=None, enrich_query=None)
     base.update(kw)
     return CuratedItem(**base)
 
@@ -65,8 +65,9 @@ class FakeLLM:
     """Stands in for LLMClient. `curate` maps (prompt) -> list[CuratedItem]."""
 
     def __init__(self, curate: Callable[[str], list[CuratedItem]], headline: str = "Test headline",
-                 citations: list[Citation] | None = None):
+                 citations: list[Citation] | None = None, enrich: Callable[[str], Enrichment] | None = None):
         self.curate = curate
+        self.enrich = enrich
         self.headline = headline
         self.citations = citations or []
         self.prompts: list[str] = []
@@ -79,6 +80,8 @@ class FakeLLM:
         if schema is DigestOrder:
             keys = [ln.split('"key": "')[1].split('"')[0] for ln in user.splitlines() if '"key": "' in ln]
             return DigestOrder(headline=self.headline, order=list(reversed(keys))), Usage(5, 5, 0.0005, 1)
+        if schema is Enrichment and self.enrich is not None:
+            return self.enrich(user), Usage(4, 4, 0.0004, 1)
         raise AssertionError(schema)
 
     async def chat_text(self, *, system: str, user: str, **kw: Any):

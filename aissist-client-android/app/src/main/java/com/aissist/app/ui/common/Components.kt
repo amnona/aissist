@@ -48,6 +48,15 @@ fun openUrl(context: Context, url: String) {
     }
 }
 
+/** Lets an installed app claim the link (e.g. YouTube); falls back to the in-app browser tab. */
+fun openInApp(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        openUrl(context, url)
+    }
+}
+
 @Composable
 fun CategoryPill(style: CategoryStyle, modifier: Modifier = Modifier) {
     val accent = style.accent()

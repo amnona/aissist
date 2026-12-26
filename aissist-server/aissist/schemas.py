@@ -14,6 +14,7 @@ SourceType = Literal["web_search", "rss", "arxiv", "pubmed", "weather_alerts", "
 Category = Literal["music", "science", "event", "weather", "garden", "news", "other"]
 Urgency = Literal["today", "soon", "fyi"]
 EventType = Literal["seen", "opened", "link_clicked", "dismissed"]
+LinkKind = Literal["video", "audio", "article", "tickets", "other"]
 
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -129,6 +130,12 @@ class FeedbackState(BaseModel):
     dwell_ms: int = 0
 
 
+class ItemLink(BaseModel):
+    label: str = Field(description="short label, e.g. 'Live at Zappa 2025 (YouTube)'")
+    url: str = Field(description="the exact URL from the search results")
+    kind: LinkKind = Field(description="video | audio | article | tickets | other")
+
+
 class ItemOut(BaseModel):
     id: str
     run_id: int
@@ -145,6 +152,9 @@ class ItemOut(BaseModel):
     event_start: str | None
     event_end: str | None
     location: str | None
+    details_title: str | None = None
+    details: str | None = None
+    links: list[ItemLink] = Field(default_factory=list)
     relevance: float
     urgency: str
     rank: int
@@ -212,6 +222,31 @@ class FeedbackResult(BaseModel):
     unknown_item_ids: list[str]
 
 
+# ---------------------------------------------------------------- standing requests
+
+
+class InstructionIn(BaseModel):
+    text: str = Field(min_length=3, max_length=1000)
+    interest_id: int | None = Field(default=None, description="limit to one interest; null = all interests")
+    source_item_id: str | None = None
+
+
+class InstructionPatch(BaseModel):
+    text: str | None = Field(default=None, min_length=3, max_length=1000)
+    interest_id: int | None = None
+    enabled: bool | None = None
+
+
+class InstructionOut(BaseModel):
+    id: int
+    text: str
+    interest_id: int | None
+    interest_title: str | None
+    source_item_id: str | None
+    enabled: bool
+    created_at: str
+
+
 # ---------------------------------------------------------------- misc
 
 
@@ -264,10 +299,23 @@ class CuratedItem(BaseModel):
     location: str | None = Field(description="venue / place, else null")
     relevance: float = Field(description="0.0-1.0 how strongly this matches the user")
     urgency: Urgency = Field(description="today = happens or matters today; soon = within a week; fyi = no deadline")
+    details_title: str | None = Field(
+        default=None, description="heading for details, e.g. 'Abstract'; null unless a standing request asks for extra text")
+    details: str | None = Field(
+        default=None, description="extra text a standing request asks for (e.g. the abstract), taken from the material; else null")
+    enrich_query: str | None = Field(
+        default=None, description="if a standing request fits this item but needs something not in the material "
+                    "(e.g. a video of the artist), a short web search query that would find it; else null")
 
 
 class CuratedList(BaseModel):
     items: list[CuratedItem]
+
+
+class Enrichment(BaseModel):
+    details_title: str | None = Field(description="heading for details, e.g. 'Abstract', or null")
+    details: str | None = Field(description="the requested text, from the search results only; else null")
+    links: list[ItemLink] = Field(description="requested links found in the search results (at most 3)")
 
 
 class DigestOrder(BaseModel):

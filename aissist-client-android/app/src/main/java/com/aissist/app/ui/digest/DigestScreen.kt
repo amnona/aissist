@@ -1,6 +1,7 @@
 package com.aissist.app.ui.digest
 
 import android.os.SystemClock
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,21 +17,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FabPosition
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -38,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,14 +58,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aissist.app.data.db.ItemEntity
 import com.aissist.app.ui.common.Categories
 import com.aissist.app.ui.common.Fmt
 import com.aissist.app.ui.common.IconBadge
 import com.aissist.app.ui.common.ImpressionTracker
+import com.aissist.app.ui.common.Sources
 import com.aissist.app.ui.common.WeatherChip
 import com.aissist.app.ui.common.accent
 import com.aissist.app.ui.common.visibleFraction
@@ -64,13 +78,17 @@ import java.time.LocalDateTime
 
 private const val ITEM_KEY = "item:"
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DigestScreen(vm: DigestViewModel, isToday: Boolean, userName: String?, onBack: (() -> Unit)? = null) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val snackbar = remember { SnackbarHostState() }
     var openItemId by rememberSaveable { mutableStateOf<String?>(null) }
+    // The pager pages through the list as it was when the item was opened.
+    var openIds by remember { mutableStateOf<List<String>?>(null) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    var askFor by remember { mutableStateOf<ItemEntity?>(null) }
 
     LaunchedEffect(ui.message) {
         ui.message?.let {
@@ -83,6 +101,16 @@ fun DigestScreen(vm: DigestViewModel, isToday: Boolean, userName: String?, onBac
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = WindowInsets(0),
+        floatingActionButton = {
+            if (ui.itemCount > 0 && ui.filters.size > 1) {
+                ExtendedFloatingActionButton(
+                    onClick = { showFilters = true },
+                    icon = { Icon(Icons.Filled.FilterList, null) },
+                    text = { Text("Filter") },
+                )
+            }
+        },
+        floatingActionButtonPosition = FabPosition.Center,
         topBar = {
             if (onBack != null) {
                 TopAppBar(
@@ -102,41 +130,186 @@ fun DigestScreen(vm: DigestViewModel, isToday: Boolean, userName: String?, onBac
             LazyColumn(
                 state = listState,
                 modifier = if (onBack == null) Modifier.statusBarsPadding() else Modifier,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item(key = "header") { DigestHeader(ui, isToday, userName, showDate = onBack == null) }
+                ui.filter?.let { f ->
+                    stickyHeader(key = "filter") { StopFilterPill(f, onStop = { vm.setFilter(null) }) }
+                }
                 if (ui.status == "running") item(key = "running") { PreparingBanner() }
                 if (!ui.loading && ui.itemCount == 0 && ui.status != "running") {
                     item(key = "empty") { NothingYet(isToday, onGenerate = vm::generateNow) }
                 }
-                ui.groups.forEach { group ->
-                    item(key = "cat:${group.category}") { CategoryHeader(group, Modifier.animateItem()) }
-                    items(group.items, key = { ITEM_KEY + it.id }) { item ->
-                        SwipeRateBox(onRate = { vm.rate(item, it) }, modifier = Modifier.animateItem()) {
-                            ItemCard(item, onClick = { openItemId = item.id }, onRate = { vm.rate(item, it) })
-                        }
+                if (ui.filter != null && ui.items.isEmpty()) {
+                    item(key = "filtered-empty") { NothingInFilter(ui.filter!!.title) }
+                }
+                items(ui.items, key = { ITEM_KEY + it.id }) { item ->
+                    SwipeRateBox(onRate = { vm.rate(item, it) }, modifier = Modifier.animateItem()) {
+                        ItemCard(item, onClick = {
+                            openIds = ui.items.map { it.id }
+                            openItemId = item.id
+                        }, onRate = { vm.rate(item, it) })
                     }
                 }
-                if (ui.itemCount > 0) item(key = "footer") { CaughtUp() }
+                if (ui.items.isNotEmpty()) item(key = "footer") { CaughtUp() }
             }
         }
     }
 
-    val open = openItemId?.let { ui.item(it) }
-    if (open != null) {
-        ItemDetailSheet(
-            item = open,
-            onClose = { dwell ->
-                vm.opened(open.id, dwell)
-                openItemId = null
-            },
-            onRate = { vm.rate(open, it) },
-            onOpenLink = { vm.linkClicked(open.id) },
-            onComment = { text, chips -> vm.comment(open.id, text, chips) },
-            onHide = { vm.dismiss(open.id) },
+    val openId = openItemId
+    if (openId != null && ui.item(openId) != null) {
+        ItemPagerSheet(
+            ids = openIds ?: ui.items.map { it.id }.ifEmpty { listOf(openId) },
+            startId = openId,
+            lookup = { ui.item(it) },
+            onClose = { openItemId = null; openIds = null },
+            onViewed = vm::viewed,
+            onRate = { item, rating -> vm.rate(item, rating) },
+            onOpenLink = vm::linkClicked,
+            onComment = vm::comment,
+            onHide = vm::dismiss,
+            onAskForMore = { askFor = it },
         )
     }
+    askFor?.let { item ->
+        AskForMoreDialog(
+            item = item,
+            onDismiss = { askFor = null },
+            onSubmit = { text, interestId -> vm.addRequest(text, interestId, item.id); askFor = null },
+        )
+    }
+    if (showFilters) {
+        FilterSheet(
+            filters = ui.filters,
+            total = ui.itemCount,
+            selected = ui.filter?.key,
+            onPick = { key ->
+                vm.setFilter(key)
+                showFilters = false
+            },
+            onDismiss = { showFilters = false },
+        )
+    }
+}
+
+/** Pinned under the header while a filter is on; tapping it shows everything again. */
+@Composable
+private fun StopFilterPill(filter: InterestFilter, onStop: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            onClick = onStop,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+            shadowElevation = 6.dp,
+        ) {
+            Row(Modifier.padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Close, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Stop filter", style = MaterialTheme.typography.labelLarge)
+                Text("  ·  ${filter.title}", style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+            }
+        }
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FilterSheet(
+    filters: List<InterestFilter>,
+    total: Int,
+    selected: Int?,
+    onPick: (Int?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Text("Show only…", style = MaterialTheme.typography.headlineSmall)
+            Text("Pick one of your interests", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 28.dp),
+            ) {
+                item(key = "all") {
+                    FilterRow(
+                        icon = Icons.Filled.AutoAwesome, tint = MaterialTheme.colorScheme.primary,
+                        title = "Everything", subtitle = if (total == 1) "1 item today" else "$total items today",
+                        count = total, selected = selected == null, onClick = { onPick(null) },
+                    )
+                }
+                items(filters, key = { "f:${it.key}" }) { f ->
+                    val style = Categories.of(f.category)
+                    val source = f.sourceType?.let { Sources.of(it) }
+                    FilterRow(
+                        icon = source?.icon ?: style.icon,
+                        tint = style.accent(),
+                        title = f.title,
+                        subtitle = listOfNotNull(source?.label, if (f.count == 0) "nothing today" else "${f.count} today").joinToString(" · "),
+                        count = f.count,
+                        selected = selected == f.key,
+                        onClick = { onPick(f.key) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: androidx.compose.ui.graphics.Color,
+    title: String,
+    subtitle: String,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val enabled = count > 0
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(22.dp),
+        color = if (selected) tint.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f),
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(icon, tint, size = 44)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(10.dp))
+            if (selected) {
+                Box(Modifier.size(30.dp).clip(CircleShape).background(tint), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Check, "Selected", tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(18.dp))
+                }
+            } else if (enabled) {
+                Box(
+                    Modifier.clip(CircleShape).background(tint.copy(alpha = 0.14f)).padding(horizontal = 11.dp, vertical = 5.dp),
+                ) { Text("$count", style = MaterialTheme.typography.labelLarge, color = tint) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NothingInFilter(title: String) {
+    com.aissist.app.ui.common.EmptyState(
+        icon = Icons.Filled.FilterList,
+        title = "Nothing from “$title”",
+        body = "Nothing from this interest is left in this digest. Tap Stop filter to see everything.",
+    )
 }
 
 /** Reports items that stay ≥60% visible for 1.5 s as "seen" (a passive feedback signal). */
@@ -201,18 +374,6 @@ private fun HeadlineCard(headline: String, count: Int) {
             Spacer(Modifier.height(10.dp))
             Text(headline, style = MaterialTheme.typography.headlineSmall, color = c.onPrimaryContainer)
         }
-    }
-}
-
-@Composable
-private fun CategoryHeader(group: CategoryGroup, modifier: Modifier = Modifier) {
-    val style = Categories.of(group.category)
-    Row(modifier.padding(top = 10.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconBadge(style.icon, style.accent(), size = 32)
-        Spacer(Modifier.width(10.dp))
-        Text(style.label, style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.width(8.dp))
-        Text("${group.items.size}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

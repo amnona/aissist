@@ -54,6 +54,8 @@ import com.aissist.app.ui.interests.InterestEditViewModel
 import com.aissist.app.ui.interests.InterestsScreen
 import com.aissist.app.ui.interests.InterestsViewModel
 import com.aissist.app.ui.settings.SettingsScreen
+import com.aissist.app.ui.settings.RequestsScreen
+import com.aissist.app.ui.settings.RequestsViewModel
 import com.aissist.app.ui.settings.SettingsViewModel
 import com.aissist.app.ui.settings.SetupScreen
 import com.aissist.app.ui.settings.TasteProfileScreen
@@ -175,7 +177,11 @@ private fun MainScaffold(container: AppContainer, userName: String?) {
                 InterestEditScreen(viewModel { InterestEditViewModel(repo, id) }, onDone = { nav.popBackStack() })
             }
             composable("settings") {
-                SettingsScreen(viewModel { SettingsViewModel(repo, container.settings) }, onTasteProfile = { nav.navigate("profile") })
+                SettingsScreen(viewModel { SettingsViewModel(repo, container.settings) },
+                    onTasteProfile = { nav.navigate("profile") }, onRequests = { nav.navigate("requests") })
+            }
+            composable("requests") {
+                RequestsScreen(viewModel { RequestsViewModel(repo) }, onBack = { nav.popBackStack() })
             }
             composable("profile") {
                 TasteProfileScreen(viewModel { TasteProfileViewModel(repo) }, onBack = { nav.popBackStack() })
