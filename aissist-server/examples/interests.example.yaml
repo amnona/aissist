@@ -1,0 +1,87 @@
+# Starter interests. Import with:
+#   aissist interests import examples/interests.example.yaml --user <name>
+# Everything here can also be edited later in the app (Interests screen).
+#
+# source_type:
+#   web_search     - the LLM searches the web (OpenRouter web_search tool). source_config: query, domains, horizon_days
+#   rss            - RSS/Atom feeds. source_config: urls
+#   arxiv          - arXiv API. source_config: query (raw arXiv syntax) OR categories + keywords
+#   pubmed         - PubMed E-utilities. source_config: query (PubMed syntax)
+#   weather_alerts - Open-Meteo forecast for the user's location; only notable weather becomes an item
+#   knowledge      - no fetching; general knowledge + today's date, season and weather
+
+user:  # optional: applied to the user's settings
+  timezone: Asia/Jerusalem
+  location_name: Tel Aviv, Israel
+  lat: 32.0853
+  lon: 34.7818
+  language: English
+  daily_run_time: "06:30"
+  about: >
+    Researcher working on the microbiome, cancer and lipid nanoparticles (LNPs).
+    Likes small, intimate live-music venues. Has a small Mediterranean home garden.
+
+interests:
+  - title: Live music tonight
+    description: >
+      Small-venue live jazz, klezmer and world-music shows in the Tel Aviv area,
+      today or in the next few days. Prefer intimate clubs over stadium concerts.
+    source_type: web_search
+    source_config:
+      query: live jazz klezmer world music concerts Tel Aviv this week
+      horizon_days: 5
+    max_items: 3
+
+  - title: Microbiome & cancer papers (PubMed)
+    description: New papers on the microbiome in cancer, and on lipid nanoparticle delivery.
+    source_type: pubmed
+    source_config:
+      query: "(microbiome[tiab] OR microbiota[tiab]) AND (cancer[tiab] OR tumor[tiab]) OR (lipid nanoparticle*[tiab])"
+    max_items: 3
+
+  - title: Microbiome preprints (arXiv)
+    description: Computational microbiome and metagenomics methods.
+    source_type: arxiv
+    source_config:
+      categories: [q-bio.GN, q-bio.PE, q-bio.QM]
+      keywords: [microbiome, metagenomic, microbiota]
+    max_items: 2
+
+  - title: Seminars & conferences
+    description: >
+      Lectures, seminars and conferences at the Weizmann Institute or Tel Aviv University
+      related to cancer, the microbiome or lipid nanoparticles.
+    source_type: web_search
+    source_config:
+      query: seminar lecture conference microbiome cancer lipid nanoparticles Weizmann Tel Aviv University
+      domains: [weizmann.ac.il, tau.ac.il]
+      horizon_days: 14
+    max_items: 2
+
+  - title: Science news
+    description: The most important science news of the day (Nature, ScienceDaily).
+    source_type: rss
+    source_config:
+      urls:
+        - https://www.nature.com/nature.rss
+        - https://www.sciencedaily.com/rss/top/science.xml
+    max_items: 2
+
+  - title: Special events today
+    description: Holidays, observances, festivals and special public events in Israel today.
+    source_type: web_search
+    source_config:
+      horizon_days: 1
+    max_items: 1
+
+  - title: Weather alerts
+    description: Frost, heat waves, storms or heavy rain that affect plans or the garden.
+    source_type: weather_alerts
+    max_items: 1
+
+  - title: Garden this week
+    description: >
+      Small Mediterranean-climate home garden: vegetables, herbs and a lemon tree.
+      What to plant, prune, protect or harvest now, given the season and the forecast.
+    source_type: knowledge
+    max_items: 1

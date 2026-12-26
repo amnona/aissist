@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">aissist</string>
+    <string name="channel_digest">Daily digest</string>
+    <string name="channel_digest_desc">A notification when your daily heads-up is ready</string>
+</resources>

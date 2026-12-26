@@ -1,0 +1,95 @@
+{
+  "items_page": {
+    "items": [
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "run_id": 7,
+        "digest_date": "2026-12-25",
+        "interest_id": 3,
+        "interest_title": "Live music",
+        "title": "Klezmer night at Levontin 7",
+        "summary": "A rare small-venue set.",
+        "why_relevant": "You liked the last two klezmer gigs.",
+        "category": "music",
+        "url": "https://example.org/gig",
+        "source_name": "example.org",
+        "image_url": null,
+        "event_start": "2026-12-25T21:00:00+02:00",
+        "event_end": null,
+        "location": "Levontin 7, Tel Aviv",
+        "relevance": 0.86,
+        "urgency": "today",
+        "rank": 0,
+        "created_at": "2026-12-25T04:31:00+00:00",
+        "feedback": {
+          "rating": 1,
+          "comment": "great",
+          "reason_chips": [
+            "More like this"
+          ],
+          "seen": true,
+          "opened": true,
+          "link_clicked": false,
+          "dismissed": false,
+          "dwell_ms": 5300
+        }
+      },
+      {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "run_id": 7,
+        "digest_date": "2026-12-25",
+        "interest_id": null,
+        "interest_title": null,
+        "title": "Klezmer night at Levontin 7",
+        "summary": "A rare small-venue set.",
+        "why_relevant": "You liked the last two klezmer gigs.",
+        "category": "garden",
+        "url": null,
+        "source_name": "example.org",
+        "image_url": null,
+        "event_start": null,
+        "event_end": null,
+        "location": null,
+        "relevance": 0.86,
+        "urgency": "fyi",
+        "rank": 1,
+        "created_at": "2026-12-25T04:31:00+00:00",
+        "feedback": {
+          "rating": 0,
+          "comment": null,
+          "reason_chips": [],
+          "seen": false,
+          "opened": false,
+          "link_clicked": false,
+          "dismissed": false,
+          "dwell_ms": 0
+        }
+      }
+    ],
+    "next_since": "2026-12-25T04:31:00+00:00"
+  },
+  "digest_summary": {
+    "date": "2026-12-25",
+    "headline": "Rare klezmer gig tonight",
+    "weather": {
+      "date": "2026-12-25",
+      "code": 3,
+      "description": "overcast",
+      "icon": "cloudy",
+      "tmax": 17.2,
+      "tmin": 1.5,
+      "precip_mm": 0.0,
+      "precip_prob": 5,
+      "gust_kmh": 20.0,
+      "uv": 3.1,
+      "sunrise": "2026-12-25T06:35",
+      "sunset": "2026-12-25T16:43",
+      "flags": [
+        "frost risk (min 2\u00b0C)"
+      ],
+      "location": "Tel Aviv"
+    },
+    "n_items": 2,
+    "status": "done"
+  }
+}

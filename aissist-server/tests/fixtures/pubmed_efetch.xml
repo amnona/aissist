@@ -1,0 +1,20 @@
+<?xml version="1.0" ?>
+<PubmedArticleSet>
+<PubmedArticle>
+  <MedlineCitation>
+    <PMID Version="1">40000001</PMID>
+    <Article>
+      <Journal><Title>Nature Microbiology</Title><JournalIssue><PubDate><Year>2026</Year><Month>Dec</Month></PubDate></JournalIssue></Journal>
+      <ArticleTitle>Microbiome-derived <i>lipids</i> shape tumour immunity</ArticleTitle>
+      <Abstract>
+        <AbstractText Label="BACKGROUND">Bacterial lipids matter.</AbstractText>
+        <AbstractText Label="RESULTS">They modulate T cells.</AbstractText>
+      </Abstract>
+      <AuthorList>
+        <Author><LastName>Levi</LastName><Initials>D</Initials></Author>
+        <Author><LastName>Cohen</LastName><Initials>R</Initials></Author>
+      </AuthorList>
+    </Article>
+  </MedlineCitation>
+</PubmedArticle>
+</PubmedArticleSet>

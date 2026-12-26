@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds may talk plain HTTP (e.g. a LAN IP or the emulator's 10.0.2.2). Release builds need HTTPS
+     (use `tailscale serve`, which provides a real certificate). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/network_security_config" />
+</manifest>
