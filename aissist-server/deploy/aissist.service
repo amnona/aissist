@@ -1,6 +1,7 @@
 # systemd unit for a Raspberry Pi / Linux box.
 # Install:
 #   sudo cp deploy/aissist.service /etc/systemd/system/aissist.service   (edit User and paths first)
+#   ExecStart is the aissist script inside the conda env; find the env's path with `conda env list`.
 #   sudo systemctl daemon-reload && sudo systemctl enable --now aissist
 #   journalctl -u aissist -f
 [Unit]
@@ -11,7 +12,7 @@ Wants=network-online.target
 [Service]
 User=pi
 WorkingDirectory=/home/pi/aissist/aissist-server
-ExecStart=/home/pi/aissist/aissist-server/.venv/bin/aissist serve
+ExecStart=/home/pi/miniforge3/envs/aissist-server/bin/aissist serve
 Restart=on-failure
 RestartSec=10
 

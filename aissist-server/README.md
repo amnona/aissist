@@ -8,20 +8,23 @@ Once a day, for each user, the server collects fresh material for every interest
 
 ```sh
 cd aissist-server
-python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
-cp .env.example .env            # add OPENROUTER_API_KEY and AISSIST_PUBLIC_URL
-.venv/bin/python scripts/check_openrouter.py   # 3 cheap real calls to confirm the models work
-.venv/bin/pytest                               # offline tests
+conda env create -f environment.yml   # the aissist-server env, with the package installed in editable mode
+conda activate aissist-server
+cp .env.example .env                  # add OPENROUTER_API_KEY and AISSIST_PUBLIC_URL
+python scripts/check_openrouter.py    # 3 cheap real calls to confirm the models work
+pytest                                # offline tests
 ```
+
+After pulling changes that add dependencies: `conda env update -f environment.yml --prune`. The commands below assume the env is active.
 
 Create a user, give them interests, and try a run:
 
 ```sh
-.venv/bin/aissist user create amnon --tz Asia/Jerusalem     # prints the token and a QR code for the app
-.venv/bin/aissist interests import examples/interests.example.yaml --user amnon
-.venv/bin/aissist run --user amnon --dry-run --show-prompt  # fetch and print the prompts; no LLM calls, nothing saved
-.venv/bin/aissist run --user amnon                          # real run: prints the items and the cost
-.venv/bin/aissist serve                                     # REST API and daily scheduler
+aissist user create amnon --tz Asia/Jerusalem             # prints the token and a QR code for the app
+aissist interests import examples/interests.example.yaml --user amnon
+aissist run --user amnon --dry-run --show-prompt          # fetch and print the prompts; no LLM calls, nothing saved
+aissist run --user amnon                                  # real run: prints the items and the cost
+aissist serve                                             # REST API and daily scheduler
 ```
 
 API docs: `http://127.0.0.1:8000/docs`.

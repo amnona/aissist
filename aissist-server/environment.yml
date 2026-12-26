@@ -1,0 +1,16 @@
+# Conda environment for aissist-server.
+#   conda env create -f environment.yml            (run from aissist-server/)
+#   conda activate aissist-server
+# After pulling dependency changes:  conda env update -f environment.yml --prune
+#
+# Python comes from conda-forge; the server and its dependencies are installed from
+# pyproject.toml in editable mode, so code changes take effect without reinstalling.
+name: aissist-server
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.14
+  - pip
+  - pip:
+      - -e .[dev]

@@ -45,7 +45,7 @@ The phone needs to reach the server. With Tailscale (`tailscale serve --bg 8000`
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs the JVM tests: date and time formatting, impression tracking, setup-link parsing, interest-form ↔ `source_config` mapping, and decoding of real server JSON. That JSON (`app/src/test/resources/server_sample.json`) is generated from the server's own models. After changing the server's response schemas, regenerate it with `aissist-server/.venv/bin/python aissist-server/scripts/export_client_fixture.py`.
+`./gradlew testDebugUnitTest` runs the JVM tests: date and time formatting, impression tracking, setup-link parsing, interest-form ↔ `source_config` mapping, and decoding of real server JSON. That JSON (`app/src/test/resources/server_sample.json`) is generated from the server's own models. After changing the server's response schemas, regenerate it with `conda run -n aissist-server python aissist-server/scripts/export_client_fixture.py`.
 
 ## Version pins
 

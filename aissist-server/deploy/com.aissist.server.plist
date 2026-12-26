@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Template: deploy/install-launchd.sh replaces __SERVER_DIR__ and installs it. -->
+<!-- Template: deploy/install-launchd.sh replaces __SERVER_DIR__ and __AISSIST_BIN__ and installs it. -->
 <plist version="1.0">
 <dict>
     <key>Label</key>
     <string>com.aissist.server</string>
     <key>ProgramArguments</key>
     <array>
-        <string>__SERVER_DIR__/.venv/bin/aissist</string>
+        <string>__AISSIST_BIN__</string>
         <string>serve</string>
     </array>
     <key>WorkingDirectory</key>

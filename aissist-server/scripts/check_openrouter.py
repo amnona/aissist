@@ -1,6 +1,6 @@
 """Check the OpenRouter setup with three cheap real calls (a few cents in total).
 
-    .venv/bin/python scripts/check_openrouter.py
+    conda activate aissist-server && python scripts/check_openrouter.py
 
 1. strict JSON output on AISSIST_MODEL
 2. the openrouter:web_search server tool on AISSIST_SEARCH_MODEL (prints the citation shape)

@@ -3,7 +3,7 @@
 The Android unit test ApiModelsTest decodes this file, so a renamed or retyped field on the
 server shows up as a failing client test. Re-run after changing schemas.py:
 
-    .venv/bin/python scripts/export_client_fixture.py
+    conda activate aissist-server && python scripts/export_client_fixture.py
 """
 import json
 from datetime import date
