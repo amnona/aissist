@@ -220,7 +220,7 @@ class LLMClient:
 
     async def chat_json(self, *, system: str, user: str, schema: type[T], name: str,
                         model: str | None = None, max_tokens: int = 6000,
-                        temperature: float = 0.3) -> tuple[T, Usage]:
+                        temperature: float | None = None) -> tuple[T, Usage]:
         model = model or self.s.aissist_model
         messages: list[dict[str, str]] = [
             {"role": "system", "content": system},
@@ -229,11 +229,10 @@ class LLMClient:
         usage = Usage()
         last_err: Exception | None = None
         for _ in range(2):
-            payload = {
+            payload: dict[str, Any] = {
                 "model": model,
                 "messages": messages,
                 "max_tokens": max_tokens,
-                "temperature": temperature,
                 "response_format": {
                     "type": "json_schema",
                     "json_schema": {"name": name, "strict": True, "schema": strict_schema(schema)},
@@ -241,6 +240,10 @@ class LLMClient:
                 "provider": {"require_parameters": True},
                 "usage": {"include": True},
             }
+            if temperature is not None:
+                # Only when asked for: current Claude endpoints reject it, and with
+                # require_parameters an unsupported parameter leaves no endpoint at all.
+                payload["temperature"] = temperature
             try:
                 data = await self._post("/chat/completions", payload)
             except LLMError as e:
@@ -262,14 +265,15 @@ class LLMClient:
         raise LLMError(f"invalid structured output after retry: {last_err}", usage=usage)
 
     async def chat_text(self, *, system: str, user: str, model: str | None = None,
-                        max_tokens: int = 3000, temperature: float = 0.3) -> tuple[str, Usage]:
-        payload = {
+                        max_tokens: int = 3000, temperature: float | None = None) -> tuple[str, Usage]:
+        payload: dict[str, Any] = {
             "model": model or self.s.aissist_model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "max_tokens": max_tokens,
-            "temperature": temperature,
             "usage": {"include": True},
         }
+        if temperature is not None:
+            payload["temperature"] = temperature
         data = await self._post("/chat/completions", payload)
         return _message_text(data).strip(), Usage.from_response(data)
 

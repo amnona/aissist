@@ -34,7 +34,19 @@ async def test_chat_json_sends_strict_schema_and_parses():
     assert rf["type"] == "json_schema" and rf["json_schema"]["strict"] is True
     assert rf["json_schema"]["schema"]["additionalProperties"] is False
     assert body["provider"] == {"require_parameters": True}
+    # Current Claude endpoints reject temperature; with require_parameters it would leave no endpoint.
+    assert "temperature" not in body
     assert route.calls[0].request.headers["authorization"] == "Bearer test-key"
+
+
+@respx.mock
+async def test_temperature_is_sent_only_when_asked_for():
+    route = respx.post(f"{BASE}/chat/completions").respond(200, json=chat_response("hello"))
+    async with LLMClient(retry_delay=0) as llm:
+        await llm.chat_text(system="s", user="u")
+        await llm.chat_text(system="s", user="u", temperature=0.2)
+    assert "temperature" not in json.loads(route.calls[0].request.content)
+    assert json.loads(route.calls[1].request.content)["temperature"] == 0.2
 
 
 @respx.mock

@@ -79,4 +79,4 @@ Every 5 minutes, the server checks each user. If their local `daily_run_time` ha
 
 ## Costs
 
-These are estimates, assuming `anthropic/claude-haiku-5.5` and ~8 interests. Expect roughly one curation call per interest (a few thousand tokens), about $0.007 per web search, and one editor call. That comes to a few cents per user per day. `aissist run` prints the actual cost, and every Run row stores it.
+With `anthropic/claude-haiku-5.5`, a web search (Exa, 8 results) measured about $0.016, model tokens included. A curation call is about $0.001–0.002 per interest, plus one editor call per digest. For the example interests (3 web searches, 8 interests in all) that is about 6–7 cents per user per day, or roughly $2 a month. Most of it is web search: lowering `AISSIST_SEARCH_MAX_RESULTS` or using fewer web-search interests brings it down. `aissist run` prints the actual cost, and every Run row stores it.
