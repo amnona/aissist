@@ -3,7 +3,8 @@ package com.aissist.engine.sources
 import com.aissist.data.Interest
 import com.aissist.engine.attr
 import com.aissist.engine.children
-import com.aissist.engine.getOk
+import com.aissist.engine.Gates
+import com.aissist.engine.getPolitely
 import com.aissist.engine.htmlToText
 import com.aissist.engine.int
 import com.aissist.engine.parseFeedDate
@@ -65,7 +66,7 @@ suspend fun fetchArxiv(interest: Interest, ctx: FetchContext): SourceResult {
             "max_results" to (cfg.int("max_results") ?: 60),
         ),
     )
-    val r = ctx.http.getOk(url, timeoutMs = 40_000)
+    val r = ctx.http.getPolitely(url, Gates.arxiv, "arXiv", timeoutMs = 40_000)
     // Papers appear 1-2 days after submission, so look a bit further back than the last run.
     return SourceResult(parseArxiv(r.body, ctx.since.minus(Duration.ofDays(2))))
 }

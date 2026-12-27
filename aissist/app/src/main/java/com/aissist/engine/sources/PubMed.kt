@@ -6,7 +6,9 @@ import com.aissist.engine.arr
 import com.aissist.engine.child
 import com.aissist.engine.children
 import com.aissist.engine.descendants
-import com.aissist.engine.getOk
+import com.aissist.engine.Gates
+import com.aissist.engine.RateGate
+import com.aissist.engine.getPolitely
 import com.aissist.engine.htmlToText
 import com.aissist.engine.int
 import com.aissist.engine.obj
@@ -52,7 +54,8 @@ fun parseEfetch(xml: String): List<Candidate> {
     }
 }
 
-suspend fun fetchPubmed(interest: Interest, ctx: FetchContext, now: Instant = Instant.now()): SourceResult {
+/** Both calls go through [gate]: several PubMed interests run at once, and NCBI allows 3 requests a second. */
+suspend fun fetchPubmed(interest: Interest, ctx: FetchContext, now: Instant = Instant.now(), gate: RateGate = Gates.ncbi): SourceResult {
     val cfg = interest.sourceConfig
     val query = cfg.string("query")?.takeIf { it.isNotBlank() } ?: throw SourceException("pubmed interests need a query")
     val days = (ceil(Duration.between(ctx.since, now).seconds / 86400.0).toInt() + 1).coerceIn(2, 14)
@@ -60,13 +63,13 @@ suspend fun fetchPubmed(interest: Interest, ctx: FetchContext, now: Instant = In
         "$EUTILS/esearch.fcgi",
         mapOf(
             "db" to "pubmed", "term" to query, "reldate" to days, "datetype" to "edat",
-            "retmax" to (cfg.int("max_results") ?: 40), "retmode" to "json", "sort" to "pub_date",
+            "retmax" to (cfg.int("max_results") ?: 40), "retmode" to "json", "sort" to "pub_date", "tool" to "aissist",
         ),
     )
-    val r = ctx.http.getOk(search)
+    val r = ctx.http.getPolitely(search, gate, "PubMed")
     val ids = AppJson.parseToJsonElement(r.body).jsonObject["esearchresult"].obj()?.get("idlist").arr()
         ?.mapNotNull { it.str() }.orEmpty()
     if (ids.isEmpty()) return SourceResult(emptyList())
-    val fetch = urlWithParams("$EUTILS/efetch.fcgi", mapOf("db" to "pubmed", "id" to ids.joinToString(","), "retmode" to "xml"))
-    return SourceResult(parseEfetch(ctx.http.getOk(fetch, timeoutMs = 60_000).body))
+    val fetch = urlWithParams("$EUTILS/efetch.fcgi", mapOf("db" to "pubmed", "id" to ids.joinToString(","), "retmode" to "xml", "tool" to "aissist"))
+    return SourceResult(parseEfetch(ctx.http.getPolitely(fetch, gate, "PubMed", timeoutMs = 60_000).body))
 }
