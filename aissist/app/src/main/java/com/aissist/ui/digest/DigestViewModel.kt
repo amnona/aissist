@@ -2,20 +2,22 @@ package com.aissist.ui.digest
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.aissist.data.Repository
+import com.aissist.data.Digest
 import com.aissist.data.Interest
+import com.aissist.data.InterestResult
 import com.aissist.data.ItemEntity
+import com.aissist.data.Repository
 import com.aissist.data.RequestInput
+import com.aissist.data.RunSummary
 import com.aissist.data.WeatherToday
 import com.aissist.data.dismissed
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -24,15 +26,17 @@ import kotlinx.coroutines.launch
 
 data class DigestUi(
     val loading: Boolean = true,
-    val date: String? = null,
-    val headline: String? = null,
-    val weather: WeatherToday? = null,
-    val status: String = "none",
-    /** Why the day's newest run failed (shown as a banner), if it did. */
-    val error: String? = null,
-    /** What the list shows: visible items in the day's random order, narrowed by the filter. */
+    /** The refresh on screen: Today's newest finished one, or one opened from the archive. */
+    val summary: Digest? = null,
+    /** How each interest did in it. */
+    val results: List<InterestResult> = emptyList(),
+    /** A newer refresh being prepared right now (Today only). */
+    val running: Digest? = null,
+    /** A refresh was asked for and has not started yet (Today only). */
+    val queued: Boolean = false,
+    /** What the list shows: visible items in the refresh's random order, narrowed by the filter. */
     val items: List<ItemEntity> = emptyList(),
-    /** Every item of the day, hidden ones included, for looking up live state by id. */
+    /** Every item of the refresh, hidden ones included, for looking up live state by id. */
     val byId: Map<String, ItemEntity> = emptyMap(),
     /** Visible items before filtering. */
     val itemCount: Int = 0,
@@ -42,62 +46,75 @@ data class DigestUi(
     val message: String? = null,
 ) {
     fun item(id: String): ItemEntity? = byId[id]
+    val date: String? get() = summary?.date
+    val headline: String? get() = summary?.headline
+    val weather: WeatherToday? get() = summary?.weather
+    val busy: Boolean get() = running != null || queued
 }
 
-private data class DayContent(
-    val loading: Boolean,
-    val date: String? = null,
-    val headline: String? = null,
-    val weather: WeatherToday? = null,
-    val status: String = "none",
-    val error: String? = null,
-    val all: List<ItemEntity> = emptyList(),
-)
+private data class Selection(val current: Digest?, val running: Digest?, val queued: Boolean)
 
-/** Backs both "Today" (fixedDate == null: the latest digest) and a past day from the archive. */
+private data class Content(val loading: Boolean, val sel: Selection, val all: List<ItemEntity> = emptyList())
+
+/** Backs both Today (fixedRunId == null: the newest refresh) and a past refresh opened from the archive. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class DigestViewModel(private val repo: Repository, private val fixedDate: String?) : ViewModel() {
+class DigestViewModel(private val repo: Repository, private val fixedRunId: String?) : ViewModel() {
     private val refreshing = MutableStateFlow(false)
     private val message = MutableStateFlow<String?>(null)
     private val filterKey = MutableStateFlow<String?>(null)
     private val interests = MutableStateFlow<List<Interest>>(emptyList())
 
-    private val selectedDate: Flow<String?> =
-        if (fixedDate != null) flowOf(fixedDate)
-        else repo.digests().map { list ->
-            (list.firstOrNull { it.nItems > 0 || it.status == "running" } ?: list.firstOrNull())?.date
-        }.distinctUntilChanged()
+    private val selection: Flow<Selection> =
+        if (fixedRunId != null) repo.digest(fixedRunId).map { Selection(it, null, false) }
+        else repo.refreshState().map { Selection(it.current, it.running, it.queued) }
 
-    private val content: Flow<DayContent> = selectedDate.flatMapLatest { date ->
-        if (date == null) flowOf(DayContent(loading = false))
-        else combine(repo.digest(date), repo.items(date)) { digest, items ->
-            DayContent(
-                loading = false,
-                date = date,
-                headline = digest?.headline,
-                weather = digest?.weather,
-                status = digest?.status ?: "none",
-                error = digest?.error,
-                all = items,
-            )
-        }
+    private val content: Flow<Content> = selection.flatMapLatest { sel ->
+        val id = sel.current?.runId
+        if (id == null) flowOf(Content(loading = false, sel = sel))
+        else repo.items(id).map { Content(loading = false, sel = sel, all = it) }
     }
 
     val ui: StateFlow<DigestUi> = combine(content, filterKey, interests, refreshing, message) { c, key, ints, r, m ->
-        val visible = stableShuffle(c.all.filter { !it.dismissed }, seed = c.date.orEmpty())
+        val current = c.sel.current
+        val visible = stableShuffle(c.all.filter { !it.dismissed }, seed = current?.runId.orEmpty())
         val filters = interestFilters(visible, ints)
         val active = key?.let { k -> filters.firstOrNull { it.key == k } }
         DigestUi(
-            loading = c.loading, date = c.date, headline = c.headline, weather = c.weather, status = c.status, error = c.error,
+            loading = c.loading, summary = current,
+            results = current?.let { RunSummary.resultsOrFromItems(it, c.all) }.orEmpty(),
+            running = c.sel.running, queued = c.sel.queued,
             items = filterItems(visible, active?.key), byId = c.all.associateBy { it.id },
             itemCount = visible.size, filters = filters, filter = active, refreshing = r, message = m,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DigestUi())
 
     init {
-        if (fixedDate == null) refresh()
+        if (fixedRunId == null) {
+            refresh()
+            watchForFinish()
+        }
         // Interests change in Settings; keep the filter sheet's list current.
         viewModelScope.launch { repo.interestsFlow().collect { interests.value = it } }
+    }
+
+    /** Says so when a refresh that was running while Today was open finishes. */
+    private fun watchForFinish() {
+        viewModelScope.launch {
+            var watching: String? = null
+            repo.refreshState().collect { s ->
+                val running = s.running?.runId
+                if (running != null) {
+                    watching = running
+                    return@collect
+                }
+                val done = s.current
+                if (watching != null && done != null && done.runId == watching) {
+                    message.value = RunSummary.finishedMessage(done)
+                    filterKey.value = null // the new refresh has other items
+                }
+                watching = null
+            }
+        }
     }
 
     fun setFilter(key: String?) {

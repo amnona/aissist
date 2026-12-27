@@ -46,7 +46,9 @@ import androidx.lifecycle.viewModelScope
 import com.aissist.data.Repository
 import com.aissist.data.WeatherToday
 import com.aissist.data.Digest
+import com.aissist.data.InterestResult
 import com.aissist.data.ItemEntity
+import com.aissist.data.RunSummary
 import com.aissist.ui.common.Categories
 import com.aissist.ui.common.EmptyState
 import com.aissist.ui.common.Fmt
@@ -72,14 +74,19 @@ class ArchiveViewModel(repo: Repository) : ViewModel() {
     private val likedOnly = MutableStateFlow(false)
     private val category = MutableStateFlow<String?>(null)
 
-    val ui: StateFlow<ArchiveUi> = combine(repo.digests(), repo.allItems(), query, likedOnly, category) { digests, items, q, liked, cat ->
+    /** Earlier refreshes: everything but the one Today shows (and one still running). */
+    private val earlier = repo.refreshState().combine(repo.digests()) { state, all ->
+        all.filter { !it.isRunning && it.runId != state.current?.runId && it.nItems > 0 }
+    }
+
+    val ui: StateFlow<ArchiveUi> = combine(earlier, repo.allItems(), query, likedOnly, category) { digests, items, q, liked, cat ->
         val filtering = q.isNotBlank() || liked || cat != null
         val results = if (!filtering) null else items.filter { item ->
             (q.isBlank() || item.title.contains(q, true) || item.summary.contains(q, true) ||
                 item.interestTitle?.contains(q, true) == true || item.comment?.contains(q, true) == true) &&
                 (!liked || item.rating > 0) && (cat == null || item.category == cat)
         }
-        ArchiveUi(digests.filter { it.nItems > 0 }, q, liked, cat, results)
+        ArchiveUi(digests, q, liked, cat, results)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ArchiveUi())
 
     fun setQuery(q: String) { query.value = q }
@@ -89,7 +96,7 @@ class ArchiveViewModel(repo: Repository) : ViewModel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ArchiveScreen(vm: ArchiveViewModel, onOpenDay: (String) -> Unit) {
+fun ArchiveScreen(vm: ArchiveViewModel, onOpenRun: (String) -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
@@ -131,33 +138,44 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpenDay: (String) -> Unit) {
             val results = ui.results
             if (results != null) {
                 if (results.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Search, "No matches", "Try another word or filter.") }
-                items(results, key = { "r:" + it.id }) { ItemRow(it) { onOpenDay(it.digestDate) } }
+                items(results, key = { "r:" + it.id }) { ItemRow(it) { onOpenRun(it.runId) } }
             } else {
                 if (ui.digests.isEmpty()) {
-                    item(key = "empty") { EmptyState(Icons.Filled.History, "No history yet", "Past digests will collect here.") }
+                    item(key = "empty") {
+                        EmptyState(Icons.Filled.History, "No earlier suggestions yet",
+                            "Each time aissist refreshes, the suggestions it replaces move here.")
+                    }
                 }
-                items(ui.digests, key = { "d:" + it.date }) { DayCard(it) { onOpenDay(it.date) } }
+                items(ui.digests, key = { "d:" + it.runId }) { RunCard(it) { onOpenRun(it.runId) } }
             }
         }
     }
 }
 
+/** One earlier refresh: when, who started it, how many items, and whether any interest failed. */
 @Composable
-private fun DayCard(d: Digest, onClick: () -> Unit) {
+private fun RunCard(d: Digest, onClick: () -> Unit) {
     val weather = d.weather
+    val c = MaterialTheme.colorScheme
     Card(onClick = onClick, shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        colors = CardDefaults.cardColors(containerColor = c.surfaceContainerLow)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(Fmt.relativeDay(d.date), style = MaterialTheme.typography.titleMedium)
+                    Text(Fmt.dayAndTime(d.finishedAt ?: d.startedAt), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.width(8.dp))
-                    Text("· ${d.nItems} items", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("· " + RunSummary.itemCount(d.nItems), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                     weather?.let {
                         Spacer(Modifier.width(8.dp))
-                        Icon(weatherIcon(it.icon), null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
+                        Icon(weatherIcon(it.icon), null, Modifier.size(16.dp), tint = c.secondary)
                     }
                 }
+                val failed = d.results.count { it.status == InterestResult.FAILED }
+                Text(
+                    RunSummary.triggerLabel(d.trigger) + if (failed > 0) " · " + RunSummary.interestsLine(d.results) else "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (failed > 0) c.error else c.primary,
+                )
                 d.headline?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))

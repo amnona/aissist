@@ -1,6 +1,7 @@
 package com.aissist.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Insert
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.JsonObject
 class Converters {
     private val strings: KSerializer<List<String>> = ListSerializer(String.serializer())
     private val links: KSerializer<List<ItemLink>> = ListSerializer(ItemLink.serializer())
+    private val results: KSerializer<List<InterestResult>> = ListSerializer(InterestResult.serializer())
 
     @TypeConverter fun fromJson(v: JsonObject): String = v.toString()
     @TypeConverter fun toJson(v: String): JsonObject =
@@ -31,6 +33,10 @@ class Converters {
 
     @TypeConverter fun fromLinks(v: List<ItemLink>): String = AppJson.encodeToString(links, v)
     @TypeConverter fun toLinks(v: String): List<ItemLink> = runCatching { AppJson.decodeFromString(links, v) }.getOrElse { emptyList() }
+
+    @TypeConverter fun fromResults(v: List<InterestResult>): String = AppJson.encodeToString(results, v)
+    @TypeConverter fun toResults(v: String): List<InterestResult> =
+        runCatching { AppJson.decodeFromString(results, v) }.getOrElse { emptyList() }
 
     @TypeConverter fun fromWeather(v: WeatherToday?): String? = v?.let { AppJson.encodeToString(WeatherToday.serializer(), it) }
     @TypeConverter fun toWeather(v: String?): WeatherToday? =
@@ -67,18 +73,19 @@ interface InterestDao {
     suspend fun delete(id: String)
 }
 
-data class DateCount(val digestDate: String, val n: Int)
+/** Items per run, for runs and for items whose run row is missing (e.g. not synced yet). */
+data class RunCount(val runId: String, val digestDate: String, val n: Int, val firstAt: Long)
 
 @Dao
 interface ItemDao {
-    @Query("SELECT * FROM items WHERE digestDate = :date ORDER BY createdAt DESC, rank ASC")
-    fun forDate(date: String): Flow<List<ItemEntity>>
-
     @Query("SELECT * FROM items ORDER BY digestDate DESC, createdAt DESC, rank ASC")
     fun observeAll(): Flow<List<ItemEntity>>
 
-    @Query("SELECT digestDate, COUNT(*) AS n FROM items GROUP BY digestDate")
-    fun countsByDate(): Flow<List<DateCount>>
+    @Query("SELECT * FROM items WHERE runId = :runId ORDER BY rank ASC")
+    fun forRun(runId: String): Flow<List<ItemEntity>>
+
+    @Query("SELECT runId, MIN(digestDate) AS digestDate, COUNT(*) AS n, MIN(createdAt) AS firstAt FROM items GROUP BY runId")
+    fun countsByRun(): Flow<List<RunCount>>
 
     @Query("SELECT * FROM items WHERE id = :id")
     suspend fun get(id: String): ItemEntity?
@@ -119,9 +126,6 @@ interface ItemDao {
 
     @Query("SELECT id FROM items")
     suspend fun ids(): List<String>
-
-    @Query("SELECT COUNT(*) FROM items WHERE digestDate = :date")
-    suspend fun countOn(date: String): Int
 }
 
 @Dao
@@ -217,8 +221,10 @@ interface PendingSyncDao {
         UserProfile::class, Interest::class, ItemEntity::class, RunEntity::class,
         Instruction::class, TasteProfileVersion::class, PendingSync::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
+    // Keep every migration: the phone's data must survive app updates.
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {

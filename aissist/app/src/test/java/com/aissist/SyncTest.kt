@@ -1,7 +1,11 @@
 package com.aissist
 
+import androidx.work.WorkInfo
 import com.aissist.data.ItemEntity
+import com.aissist.data.Digest
+import com.aissist.data.InterestResult
 import com.aissist.data.Repository
+import com.aissist.data.RunCount
 import com.aissist.data.RunEntity
 import com.aissist.engine.AppJson
 import com.aissist.sync.Envelope
@@ -13,6 +17,7 @@ import com.aissist.sync.mergeItems
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -92,21 +97,55 @@ class SyncTest {
         assertEquals(mergeItems(m2, m2), m2)
     }
 
-    @Test fun digestsCombineRunsAndCounts() {
+    @Test fun oneDigestPerRunNewestFirst() {
+        val hour = 3_600_000L
+        val now = 100 * hour
         val runs = listOf(
-            RunEntity(id = "a", digestDate = "2026-12-25", status = "failed", startedAt = 1, error = "boom", costUsd = 0.01),
-            RunEntity(id = "b", digestDate = "2026-12-25", status = "done", startedAt = 2, headline = "Hi", costUsd = 0.02),
-            RunEntity(id = "c", digestDate = "2026-12-26", status = "failed", startedAt = 3, error = "no key"),
+            RunEntity(id = "a", digestDate = "2026-12-25", status = "failed", startedAt = 1 * hour, error = "boom", costUsd = 0.01),
+            RunEntity(id = "b", digestDate = "2026-12-25", status = "done", startedAt = 2 * hour, headline = "Hi", costUsd = 0.02),
+            RunEntity(id = "c", digestDate = "2026-12-26", status = "running", startedAt = 90 * hour, // killed hours ago
+                results = listOf(InterestResult("i1", "Jazz", status = InterestResult.OK, nItems = 2), InterestResult("i2", "Papers"))),
+            RunEntity(id = "d", digestDate = "2026-12-27", status = "running", startedAt = now - 60_000),
         )
-        val d = Repository.buildDigests(runs, mapOf("2026-12-25" to 4, "2026-12-20" to 2))
-        assertEquals(listOf("2026-12-26", "2026-12-25", "2026-12-20"), d.map { it.date })
-        assertEquals("failed", d[0].status)
-        assertEquals("no key", d[0].error)
-        assertEquals("Hi", d[1].headline)
-        assertEquals("done", d[1].status)
-        assertEquals(null, d[1].error)
-        assertEquals(0.03, d[1].costUsd, 1e-9)
-        assertEquals(4, d[1].nItems)
-        assertEquals("done", d[2].status) // imported items without a run
+        val counts = listOf(RunCount("b", "2026-12-25", 4, 2 * hour), RunCount("srv-2026-12-20", "2026-12-20", 2, 0))
+        val d = Repository.buildDigests(runs, counts, now)
+        assertEquals(listOf("d", "c", "b", "a", "srv-2026-12-20"), d.map { it.runId })
+        assertEquals("running", d[0].status)
+        assertEquals("failed", d[1].status) // stale
+        assertEquals(listOf(InterestResult.OK, InterestResult.FAILED), d[1].results.map { it.status })
+        assertEquals("Hi", d[2].headline)
+        assertEquals(4, d[2].nItems)
+        assertEquals(0.02, d[2].costUsd, 1e-9)
+        assertEquals("boom", d[3].error)
+        // A finished run's own count holds until its item rows show up.
+        val justDone = Repository.buildDigests(listOf(RunEntity(id = "e", digestDate = "2026-12-27", status = "done", nItems = 10)), emptyList(), now)
+        assertEquals(10, justDone.single().nItems)
+        assertEquals(0, d[3].nItems)
+        assertEquals("done", d[4].status) // items without a run row
+        assertEquals(2, d[4].nItems)
+    }
+
+    private fun digest(id: String, at: Long, status: String = "done") =
+        Digest(runId = id, date = "2026-12-27", trigger = "manual", status = status, startedAt = at)
+
+    @Test fun todayShowsTheNewestFinishedRefresh() {
+        val list = listOf(digest("new", 30, "running"), digest("prev", 20), digest("old", 10))
+        val s = Repository.refreshStateOf(list, listOf(WorkInfo.State.RUNNING), requestedAt = 25)
+        assertEquals("prev", s.current?.runId)
+        assertEquals("new", s.running?.runId)
+        assertFalse(s.queued)
+
+        // Asked for, job not started: queued.
+        val waiting = Repository.refreshStateOf(list.drop(1), listOf(WorkInfo.State.ENQUEUED), requestedAt = 25)
+        assertTrue(waiting.queued)
+        assertEquals("prev", waiting.current?.runId)
+        // The job started (syncing first) but its run is not there yet: still "starting".
+        assertTrue(Repository.refreshStateOf(list.drop(1), listOf(WorkInfo.State.RUNNING), requestedAt = 25).queued)
+        // The run finished while the job wraps up: not queued again.
+        val finished = listOf(digest("new", 30), digest("prev", 20))
+        val after = Repository.refreshStateOf(finished, listOf(WorkInfo.State.RUNNING), requestedAt = 25)
+        assertFalse(after.queued)
+        assertEquals("new", after.current?.runId)
+        assertFalse(Repository.refreshStateOf(finished, listOf(WorkInfo.State.SUCCEEDED), requestedAt = 25).busy)
     }
 }

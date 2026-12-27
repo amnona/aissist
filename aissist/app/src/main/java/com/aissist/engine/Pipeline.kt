@@ -3,6 +3,7 @@ package com.aissist.engine
 import android.util.Log
 import com.aissist.data.CATEGORIES
 import com.aissist.data.Interest
+import com.aissist.data.InterestResult
 import com.aissist.data.ItemEntity
 import com.aissist.data.ItemLink
 import com.aissist.data.PreviewCandidate
@@ -19,12 +20,15 @@ import com.aissist.engine.sources.WeatherInfo
 import com.aissist.engine.sources.fetchForInterest
 import com.aissist.engine.sources.fetchWeather
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -66,10 +70,28 @@ data class Draft(
 class InterestOutcome(val interest: Interest) {
     var items: List<Draft> = emptyList()
     var candidates: List<Candidate> = emptyList()
+    /** Why it failed (without the interest's title). */
     var error: String? = null
+    /** Why nothing came of it, when it didn't fail. */
     var note: String? = null
     val usage = Usage()
+
+    /** [kept]: how many of its items made it into the digest (null = use its own count). */
+    fun result(kept: Int? = null): InterestResult {
+        val n = kept ?: items.size
+        return InterestResult(
+            interestId = interest.id, title = interest.title, sourceType = interest.sourceType,
+            status = when {
+                error != null -> InterestResult.FAILED
+                n > 0 -> InterestResult.OK
+                else -> InterestResult.EMPTY
+            },
+            nItems = n, nCandidates = candidates.size, message = error ?: note.takeIf { n == 0 },
+        )
+    }
 }
+
+fun pendingResult(i: Interest) = InterestResult(i.id, i.title, i.sourceType, InterestResult.PENDING)
 
 /** Parses ISO 8601 with or without an offset, or a bare date. */
 fun parseIsoTime(value: String?): Pair<LocalDate, String>? {
@@ -269,11 +291,11 @@ class Pipeline(
         } catch (e: CancellationException) {
             throw e
         } catch (e: LlmException) {
-            out.error = "${interest.title}: search failed: ${e.message}"
+            out.error = "search failed: ${e.message}"
             out.usage.add(e.usage)
             return out
         } catch (e: Exception) { // one bad source must not stop the run
-            out.error = "${interest.title}: fetch failed: ${e.message ?: e.javaClass.simpleName}"
+            out.error = "fetch failed: ${e.message ?: e.javaClass.simpleName}"
             return out
         }
         out.usage.add(res.usage)
@@ -282,7 +304,7 @@ class Pipeline(
         cands.forEachIndexed { i, c -> c.id = "c${i + 1}" }
         out.candidates = cands
         if (cands.isEmpty() && interest.sourceType != "knowledge") {
-            out.note = "${interest.title}: no new candidates"
+            out.note = if (res.candidates.isEmpty()) "nothing found" else "nothing new since the last run"
             return out
         }
         val userCtx = userContext(store, p, taste, interest, clock())
@@ -292,11 +314,14 @@ class Pipeline(
             out.usage.add(usage)
             list
         } catch (e: LlmException) {
-            out.error = "${interest.title}: curation failed: ${e.message}"
+            out.error = "curation failed: ${e.message}"
             out.usage.add(e.usage)
             return out
         }
         out.items = guardItems(curated.items, cands, interest, fctx.today, allowExtras = requests.isNotEmpty())
+        if (out.items.isEmpty()) {
+            out.note = if (cands.isEmpty()) "nothing worth showing today" else "none of ${cands.size} new finds was a good match"
+        }
         return out
     }
 
@@ -331,9 +356,11 @@ class Pipeline(
         val now = clock()
         var run = RunEntity(
             id = newId(), digestDate = today.toString(), trigger = trigger, status = "running", model = config.model,
-            startedAt = now.toEpochMilli(), updatedAt = now.toEpochMilli(),
+            startedAt = now.toEpochMilli(), updatedAt = now.toEpochMilli(), results = interests.map(::pendingResult),
         )
         store.saveRun(run)
+        // Each interest's result is saved as soon as it is known, so the app can show progress.
+        val progress = Mutex()
 
         var since = lastDone?.let { Instant.ofEpochMilli(it.startedAt) } ?: now.minus(Duration.ofDays(2))
         since = maxOf(minOf(since, now.minus(Duration.ofDays(1))), now.minus(Duration.ofDays(7)))
@@ -351,7 +378,14 @@ class Pipeline(
                         sem.withPermit {
                             val avoid = recentTitles(store, interest.id, now)
                             val fctx = fetchContext(p, config, since, weather, taste, avoid)
-                            processInterest(interest, p, taste, fctx, shown, todayCtx, standingRequests(instructions, interest.id))
+                            val o = processInterest(interest, p, taste, fctx, shown, todayCtx, standingRequests(instructions, interest.id))
+                            progress.withLock {
+                                val r = o.result()
+                                run = run.copy(results = run.results.map { if (it.interestId == interest.id) r else it },
+                                    updatedAt = clock().toEpochMilli())
+                                store.saveRun(run)
+                            }
+                            o
                         }
                     }
                 }.awaitAll()
@@ -362,7 +396,7 @@ class Pipeline(
             val keys = mutableSetOf<String>()
             for (o in outcomes) {
                 usage.add(o.usage)
-                o.error?.let { errors += it; Log.w(TAG, it) }
+                o.error?.let { errors += "${o.interest.title}: $it"; Log.w(TAG, "${o.interest.title}: $it") }
                 o.items.forEach { if (keys.add(it.dedupeKey)) items += it }
             }
 
@@ -384,8 +418,11 @@ class Pipeline(
                 )
             })
             val allFailed = interests.isNotEmpty() && errors.size == interests.size
+            // Counted after ordering: an item two interests both found is kept once.
+            val kept = ordered.groupingBy { it.interestId }.eachCount()
             run = run.copy(
                 status = if (allFailed) "failed" else "done",
+                results = outcomes.map { it.result(kept[it.interest.id] ?: 0) },
                 headline = headline,
                 weather = weather?.today(),
                 nItems = ordered.size,
@@ -401,7 +438,14 @@ class Pipeline(
             return run
         } catch (e: Throwable) {
             val msg = if (e is CancellationException) "cancelled" else "${e.javaClass.simpleName}: ${e.message}"
-            store.saveRun(run.copy(status = "failed", error = msg.take(4000), finishedAt = clock().toEpochMilli(), updatedAt = clock().toEpochMilli()))
+            val results = run.results.map {
+                if (it.status == InterestResult.PENDING) it.copy(status = InterestResult.FAILED, message = "the run stopped") else it
+            }
+            // Saved even when cancelled, or the run would look busy for hours.
+            withContext(NonCancellable) {
+                store.saveRun(run.copy(status = "failed", error = msg.take(4000), results = results,
+                    finishedAt = clock().toEpochMilli(), updatedAt = clock().toEpochMilli()))
+            }
             throw e
         }
     }

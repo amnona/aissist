@@ -1,6 +1,7 @@
 package com.aissist.ui
 
 import android.Manifest
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -157,15 +158,15 @@ private fun MainScaffold(container: AppContainer, userName: String?) {
                 DigestScreen(today, isToday = true, userName = userName,
                     showFilters = showTodayFilters, onShowFilters = { showTodayFilters = it })
             }
-            composable("day/{date}") { e ->
-                val date = e.arguments?.getString("date").orEmpty()
+            composable("run/{runId}") { e ->
+                val runId = e.arguments?.getString("runId").orEmpty()
                 var showFilters by rememberSaveable { mutableStateOf(false) }
-                DigestScreen(viewModel { DigestViewModel(repo, date) }, isToday = false, userName = userName,
+                DigestScreen(viewModel { DigestViewModel(repo, runId) }, isToday = false, userName = userName,
                     showFilters = showFilters, onShowFilters = { showFilters = it },
                     onBack = { nav.popBackStack() }, filterFab = true)
             }
             composable("archive") {
-                ArchiveScreen(viewModel { ArchiveViewModel(repo) }, onOpenDay = { nav.navigate("day/$it") })
+                ArchiveScreen(viewModel { ArchiveViewModel(repo) }, onOpenRun = { nav.navigate("run/${Uri.encode(it)}") })
             }
             composable("interests") {
                 InterestsScreen(viewModel { InterestsViewModel(repo) }, onEdit = { id -> nav.navigate("interest/${id ?: NEW}") },
@@ -177,6 +178,7 @@ private fun MainScaffold(container: AppContainer, userName: String?) {
             }
             composable("settings") {
                 SettingsScreen(viewModel { SettingsViewModel(repo, container.settings) }, container,
+                    onOpenToday = { goTo(TODAY) },
                     onInterests = { nav.navigate("interests") },
                     onTasteProfile = { nav.navigate("profile") }, onRequests = { nav.navigate("requests") })
             }

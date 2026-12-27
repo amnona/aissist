@@ -75,7 +75,11 @@ class FakeStore(
     override suspend fun runsOn(date: String) = runs.filter { it.digestDate == date }
     override suspend fun runningRuns() = runs.filter { it.status == "running" }
 
+    /** Every saveRun, in order (to check progress is saved as interests finish). */
+    val runSaves = mutableListOf<RunEntity>()
+
     override suspend fun saveRun(run: RunEntity) = synchronized(this) {
+        runSaves += run
         runs.removeAll { it.id == run.id }
         runs += run
     }

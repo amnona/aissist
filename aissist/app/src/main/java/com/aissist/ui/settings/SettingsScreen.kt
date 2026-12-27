@@ -33,6 +33,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,7 +43,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,7 +69,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aissist.AppContainer
+import com.aissist.data.InterestResult
+import com.aissist.data.RefreshState
 import com.aissist.data.Repository
+import com.aissist.data.RunSummary
 import com.aissist.ui.common.Fmt
 import com.aissist.data.SettingsStore
 import com.aissist.data.Place
@@ -97,7 +103,10 @@ data class SettingsUi(
     val profileModel: String = "",
     val placeQuery: String = "",
     val places: List<Place> = emptyList(),
+    val refresh: RefreshState = RefreshState(),
     val message: String? = null,
+    /** The message is about a refresh: offer to open Today. */
+    val messageShowsToday: Boolean = false,
 ) {
     val dirty: Boolean
         get() = me != null && (name != me.name || about != me.about || language != me.language || runTime != me.dailyRunTime ||
@@ -119,11 +128,32 @@ class SettingsViewModel(private val repo: Repository, private val settings: Sett
                 if (keyChanged && s.hasApiKey) loadKeyInfo()
             }
         }
+        watchRefresh()
         // A profile change from another phone (cloud sync) shows up here too.
         viewModelScope.launch {
             repo.profileFlow().collect { me -> if (!state.value.dirty && !state.value.modelsDirty) state.update { it.fromUser(me) } }
         }
         load()
+    }
+
+    /** Keeps the refresh row current, and says so when a refresh finishes. */
+    private fun watchRefresh() {
+        viewModelScope.launch {
+            var watching: String? = null
+            repo.refreshState().collect { r ->
+                state.update { it.copy(refresh = r) }
+                val running = r.running?.runId
+                if (running != null) {
+                    watching = running
+                    return@collect
+                }
+                val done = r.current
+                if (watching != null && done != null && done.runId == watching) {
+                    state.update { it.copy(message = RunSummary.finishedMessage(done), messageShowsToday = true) }
+                }
+                watching = null
+            }
+        }
     }
 
     fun loadKeyInfo() {
@@ -211,11 +241,11 @@ class SettingsViewModel(private val repo: Repository, private val settings: Sett
     fun refreshNow() {
         viewModelScope.launch {
             val msg = runCatching { repo.startRun() }.getOrElse { Repository.friendlyError(it) }
-            state.update { it.copy(message = msg) }
+            state.update { it.copy(message = msg, messageShowsToday = true) }
         }
     }
 
-    fun messageShown() = state.update { it.copy(message = null) }
+    fun messageShown() = state.update { it.copy(message = null, messageShowsToday = false) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -223,6 +253,7 @@ class SettingsViewModel(private val repo: Repository, private val settings: Sett
 fun SettingsScreen(
     vm: SettingsViewModel,
     container: AppContainer,
+    onOpenToday: () -> Unit,
     onInterests: () -> Unit,
     onTasteProfile: () -> Unit,
     onRequests: () -> Unit,
@@ -234,7 +265,13 @@ fun SettingsScreen(
     val snackbar = remember { SnackbarHostState() }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var pickTime by remember { mutableStateOf(false) }
-    LaunchedEffect(ui.message) { ui.message?.let { snackbar.showSnackbar(it); vm.messageShown() } }
+    LaunchedEffect(ui.message) {
+        val msg = ui.message ?: return@LaunchedEffect
+        val result = snackbar.showSnackbar(msg, actionLabel = if (ui.messageShowsToday) "Show" else null,
+            duration = SnackbarDuration.Short)
+        vm.messageShown()
+        if (result == SnackbarResult.ActionPerformed) onOpenToday()
+    }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -310,8 +347,7 @@ fun SettingsScreen(
                     Text("Notify me when my digest is ready", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Switch(checked = ui.notifications, onCheckedChange = vm::setNotifications)
                 }
-                SettingRow(Icons.Filled.Refresh, "Prepare a fresh digest now", "Runs every interest again (costs a few cents)",
-                    onClick = vm::refreshNow)
+                RefreshRow(ui.refresh, onRefresh = vm::refreshNow, onOpenToday = onOpenToday)
                 SettingRow(Icons.Filled.Download, "Import from an aissist server", "Interests, requests and history from the server version",
                     onClick = { importing = true })
             }
@@ -373,6 +409,64 @@ private fun SettingRow(icon: ImageVector, title: String, subtitle: String, onCli
             if (onClick != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         HorizontalDivider(Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    }
+}
+
+/**
+ * "Refresh suggestions now", with what is happening: waiting to start, how far a running refresh
+ * has got, or when the last one ran and how it went (tap it to see Today).
+ */
+@Composable
+private fun RefreshRow(r: RefreshState, onRefresh: () -> Unit, onOpenToday: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val running = r.running
+    val last = r.current
+    val status = when {
+        running != null -> "Running now · " + (RunSummary.interestsLine(running.results) ?: "started " + Fmt.dayAndTime(running.startedAt))
+        r.queued -> "Starting… (it needs a network connection)"
+        last != null -> buildString {
+            append("Last: ").append(Fmt.dayAndTime(last.finishedAt ?: last.startedAt))
+            append(" · ").append(RunSummary.triggerLabel(last.trigger).lowercase()).append(" · ")
+            if (last.status == "failed") {
+                append("failed")
+            } else {
+                append(RunSummary.itemCount(last.nItems))
+                val nFailed = last.results.count { it.status == InterestResult.FAILED }
+                if (nFailed > 0) append(" · ").append(if (nFailed == 1) "1 interest failed" else "$nFailed interests failed")
+            }
+        }
+        else -> null
+    }
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = if (r.busy) onOpenToday else onRefresh)
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (r.busy) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+            } else {
+                Icon(Icons.Filled.Refresh, null, tint = c.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (r.busy) "Refreshing suggestions…" else "Refresh suggestions now", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    if (r.busy) "Tap to follow it on Today" else "Runs every interest again (costs a few cents)",
+                    style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant,
+                )
+                status?.let {
+                    val failed = last != null && running == null && !r.queued &&
+                        (last.status == "failed" || last.results.any { x -> x.status == InterestResult.FAILED })
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = if (failed) c.error else c.primary,
+                        modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.onSurfaceVariant)
+        }
+        HorizontalDivider(Modifier.padding(top = 6.dp), color = c.outlineVariant.copy(alpha = 0.5f))
     }
 }
 

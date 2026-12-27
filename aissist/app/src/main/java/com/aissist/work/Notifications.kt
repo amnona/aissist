@@ -15,7 +15,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.aissist.MainActivity
 import com.aissist.R
-import com.aissist.data.Digest
+import com.aissist.data.RunEntity
+import com.aissist.data.RunSummary
 
 object Notifications {
     private const val DIGEST_CHANNEL = "digest"
@@ -51,7 +52,7 @@ object Notifications {
         NotificationCompat.Builder(context, WORK_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_aissist)
             .setColor(ACCENT)
-            .setContentTitle("Preparing your heads-up…")
+            .setContentTitle("Refreshing your suggestions…")
             .setContentText("Reading your sources and asking the model")
             .setProgress(0, 0, true)
             .setOngoing(true)
@@ -59,16 +60,24 @@ object Notifications {
             .setContentIntent(openApp(context))
             .build()
 
+    /** A refresh finished. [manual]: the user asked for it, so failures and empty results are reported too. */
     @SuppressLint("MissingPermission")
-    fun showDigest(context: Context, digest: Digest): Boolean {
+    fun showRun(context: Context, run: RunEntity, manual: Boolean): Boolean {
         if (!canNotify(context)) return false
-        val title = if (digest.nItems == 1) "1 new thing for you today" else "${digest.nItems} new things for you today"
-        val text = digest.headline ?: "Your daily heads-up is ready"
+        val interests = RunSummary.interestsLine(run.results)
+        val (title, text) = when {
+            run.status == "failed" -> "Refresh failed" to (run.error?.lineSequence()?.firstOrNull() ?: "Nothing could be fetched")
+            run.nItems == 0 -> "Refresh done: nothing new" to (interests ?: "No new items matched your interests")
+            else -> {
+                val n = if (run.nItems == 1) "1 new thing for you" else "${run.nItems} new things for you"
+                (if (manual) n else "$n today") to listOfNotNull(run.headline, interests).joinToString("\n")
+            }
+        }
         val notification = NotificationCompat.Builder(context, DIGEST_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_aissist)
             .setColor(ACCENT)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(text.lineSequence().first())
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openApp(context))
             .setAutoCancel(true)

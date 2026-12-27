@@ -2,6 +2,7 @@ package com.aissist
 
 import com.aissist.data.Instruction
 import com.aissist.data.Interest
+import com.aissist.data.InterestResult
 import com.aissist.engine.CuratedItem
 import com.aissist.engine.Draft
 import com.aissist.engine.Enrichment
@@ -168,6 +169,15 @@ class PipelineTest {
         assertEquals("https://venue.example/e/1", items.first { it.interestId == "web" }.url)
         assertEquals("2026-12-25", lnp.digestDate)
 
+        // Each interest's result, in the user's order; progress was saved as interests finished.
+        assertEquals(listOf("rss" to InterestResult.OK, "web" to InterestResult.OK), run.results.map { it.interestId to it.status })
+        assertEquals(listOf(1, 1), run.results.map { it.nItems })
+        assertEquals(listOf("Science news", "Live jazz"), run.results.map { it.title })
+        val first = store.runSaves.first { it.id == run.id }
+        assertEquals("running", first.status)
+        assertTrue(first.results.all { it.status == InterestResult.PENDING })
+        assertTrue(store.runSaves.any { r -> r.id == run.id && r.status == "running" && r.results.any { it.status == InterestResult.OK } })
+
         // Second run: the picked story was shown, so it must not reach the model again.
         prompts.clear()
         val http2 = FakeHttp(pages) { url, body ->
@@ -179,6 +189,12 @@ class PipelineTest {
         val later = now.plusSeconds(3600)
         val run2 = Pipeline(store, http2, OpenRouter(http2, { "k" }, retryDelayMs = 0)) { later }.runDigest("manual")!!
         assertEquals(0, run2.nItems)
+        assertEquals("done", run2.status)
+        val (rss2, web2) = run2.results
+        assertEquals(InterestResult.EMPTY, rss2.status)
+        assertTrue(rss2.message.orEmpty(), rss2.message.orEmpty().startsWith("none of"))
+        assertEquals(InterestResult.EMPTY, web2.status)
+        assertEquals("nothing new since the last run", web2.message) // its one find was already shown
         val rssPrompt = prompts.first { "# Interest: Science news" in it }
         val candidatesPart = rssPrompt.substringAfter("# Candidates")
         assertFalse(candidatesPart.contains("news.example.com/a1"))
@@ -195,7 +211,12 @@ class PipelineTest {
         val run = Pipeline(store, http, OpenRouter(http, { "k" }, retryDelayMs = 0)) { now }.runDigest("scheduled")!!
         assertEquals("done", run.status)
         assertEquals(1, run.nItems)
-        assertTrue(run.error.orEmpty(), run.error.orEmpty().contains("fetch failed"))
+        assertTrue(run.error.orEmpty(), run.error.orEmpty().startsWith("Science news: fetch failed"))
+        val (rss, gardenResult) = run.results
+        assertEquals(InterestResult.FAILED, rss.status)
+        assertTrue(rss.message.orEmpty(), rss.message.orEmpty().startsWith("fetch failed")) // no title prefix
+        assertEquals(InterestResult.OK, gardenResult.status)
+        assertEquals(1, gardenResult.nItems)
     }
 
     @Test fun standingRequestsReachOnlyTheirInterest() = runBlocking {

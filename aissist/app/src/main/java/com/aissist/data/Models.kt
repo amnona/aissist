@@ -1,5 +1,6 @@
 package com.aissist.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -109,7 +110,7 @@ data class ItemLink(
 
 /** One item of a digest, with the user's feedback on it. */
 @Serializable
-@Entity(tableName = "items", indices = [Index("digestDate"), Index("interestId"), Index("dedupeKey")])
+@Entity(tableName = "items", indices = [Index("digestDate"), Index("interestId"), Index("dedupeKey"), Index("runId")])
 data class ItemEntity(
     @PrimaryKey val id: String,
     val runId: String,
@@ -172,7 +173,33 @@ data class WeatherToday(
     val flags: List<String> = emptyList(),
 )
 
-/** One attempt at building a digest. The newest successful run of a day supplies its headline. */
+/** How one interest did in one run. */
+@Serializable
+data class InterestResult(
+    val interestId: String,
+    val title: String,
+    val sourceType: String? = null,
+    /** pending (not finished yet) | ok (items kept) | empty (worked, nothing kept) | failed */
+    val status: String = PENDING,
+    /** Items this interest added to the digest. */
+    val nItems: Int = 0,
+    /** New candidates it fetched (before the model picked). */
+    val nCandidates: Int = 0,
+    /** Why it failed, or why nothing was kept. */
+    val message: String? = null,
+) {
+    companion object {
+        const val PENDING = "pending"
+        const val OK = "ok"
+        const val EMPTY = "empty"
+        const val FAILED = "failed"
+    }
+}
+
+/**
+ * One refresh: a run of every interest. Today shows the newest finished one; older ones are in the
+ * archive. [results] fills in interest by interest while the run is going.
+ */
 @Serializable
 @Entity(tableName = "runs", indices = [Index("digestDate")])
 data class RunEntity(
@@ -190,20 +217,29 @@ data class RunEntity(
     val completionTokens: Int = 0,
     val costUsd: Double = 0.0,
     val nItems: Int = 0,
+    @ColumnInfo(defaultValue = "[]") val results: List<InterestResult> = emptyList(),
     val updatedAt: Long = 0,
 )
 
-/** What the Today and Archive screens show for one day. */
+/** One refresh as the Today and Archive screens show it. */
 data class Digest(
+    val runId: String,
     val date: String,
-    val headline: String?,
-    val weather: WeatherToday?,
-    val nItems: Int,
+    val trigger: String,
+    /** running | done | failed (a run stuck in "running" for hours counts as failed). */
     val status: String,
+    val startedAt: Long,
+    val finishedAt: Long? = null,
+    val headline: String? = null,
+    val weather: WeatherToday? = null,
+    val nItems: Int = 0,
     val costUsd: Double = 0.0,
-    /** Why the newest run of the day failed, if it did. */
+    /** Why the run failed, or which interests did, if any. */
     val error: String? = null,
-)
+    val results: List<InterestResult> = emptyList(),
+) {
+    val isRunning: Boolean get() = status == "running"
+}
 
 /** A standing request, e.g. "for seminars, include the abstract". interestId null = every interest. */
 @Serializable

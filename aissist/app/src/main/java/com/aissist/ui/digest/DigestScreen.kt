@@ -29,11 +29,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FabPosition
@@ -46,7 +45,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -105,6 +103,7 @@ fun DigestScreen(
     var askFor by remember { mutableStateOf<ItemEntity?>(null) }
     // The item the pager last settled on; the list follows it behind the sheet.
     var pagedTo by remember { mutableStateOf<String?>(null) }
+    var summaryExpanded by rememberSaveable { mutableStateOf(true) }
     val latestUi by rememberUpdatedState(ui)
     val density = LocalDensity.current
     val bottomPadding = if (filterFab) 110.dp else 24.dp
@@ -149,7 +148,7 @@ fun DigestScreen(
         topBar = {
             if (onBack != null) {
                 TopAppBar(
-                    title = { Text(ui.date?.let { Fmt.relativeDay(it) } ?: "") },
+                    title = { Text(ui.summary?.let { Fmt.dayAndTime(it.finishedAt ?: it.startedAt) } ?: "") },
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 )
             }
@@ -169,13 +168,20 @@ fun DigestScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 // The rows above the items must match rowsAboveItems().
-                item(key = "header") { DigestHeader(ui, isToday, userName, showDate = onBack == null) }
+                item(key = "header") {
+                    DigestHeader(
+                        ui, isToday, userName, showDate = onBack == null,
+                        summaryExpanded = summaryExpanded,
+                        onToggleSummary = { summaryExpanded = !summaryExpanded },
+                        onPickInterest = { key -> vm.setFilter(if (ui.filter?.key == key) null else key) },
+                        onRetry = if (isToday) vm::generateNow else null,
+                    )
+                }
                 ui.filter?.let { f ->
                     stickyHeader(key = "filter") { StopFilterPill(f, onStop = { vm.setFilter(null) }) }
                 }
-                if (ui.showPreparing) item(key = "running") { PreparingBanner() }
-                if (ui.showFailed) item(key = "failed") { FailedBanner(ui.error.orEmpty(), onRetry = vm::generateNow) }
                 if (ui.showNothingYet) item(key = "empty") { NothingYet(isToday, onGenerate = vm::generateNow) }
+                if (ui.showNothingNew) item(key = "nothing-new") { NothingNew(ui, isToday) }
                 ui.filter?.takeIf { ui.showNothingInFilter }?.let { f ->
                     item(key = "filtered-empty") { NothingInFilter(f.title) }
                 }
@@ -229,14 +235,15 @@ fun DigestScreen(
     }
 }
 
-private val DigestUi.showPreparing get() = status == "running"
-private val DigestUi.showFailed get() = status == "failed" && !error.isNullOrBlank()
-private val DigestUi.showNothingYet get() = !loading && itemCount == 0 && status != "running"
-private val DigestUi.showNothingInFilter get() = filter != null && items.isEmpty()
+/** No refresh has ever finished (or the one opened is gone). */
+private val DigestUi.showNothingYet get() = !loading && summary == null && !busy
+/** The refresh on screen has nothing to show (it found nothing, or everything was hidden). */
+private val DigestUi.showNothingNew get() = !loading && summary != null && itemCount == 0
+private val DigestUi.showNothingInFilter get() = filter != null && items.isEmpty() && itemCount > 0
 
 /** How many list rows come before the first item. */
 private fun DigestUi.rowsAboveItems(): Int =
-    1 + listOf(filter != null, showPreparing, showFailed, showNothingYet, showNothingInFilter).count { it }
+    1 + listOf(filter != null, showNothingYet, showNothingNew, showNothingInFilter).count { it }
 
 /**
  * Scrolls instantly so the row at [index] (with [key]) is fully visible, leaving [topClearPx] for the
@@ -392,7 +399,16 @@ private fun TrackImpressions(listState: LazyListState, onSeen: (String) -> Unit)
 }
 
 @Composable
-private fun DigestHeader(ui: DigestUi, isToday: Boolean, userName: String?, showDate: Boolean) {
+private fun DigestHeader(
+    ui: DigestUi,
+    isToday: Boolean,
+    userName: String?,
+    showDate: Boolean,
+    summaryExpanded: Boolean,
+    onToggleSummary: () -> Unit,
+    onPickInterest: (String) -> Unit,
+    onRetry: (() -> Unit)?,
+) {
     Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
         if (showDate) {
             val (weekday, dayMonth) = Fmt.dayHeader(ui.date ?: java.time.LocalDate.now().toString())
@@ -404,11 +420,22 @@ private fun DigestHeader(ui: DigestUi, isToday: Boolean, userName: String?, show
             }
             Spacer(Modifier.height(14.dp))
         }
+        if (ui.busy) {
+            RefreshProgressCard(ui.running, ui.queued, hasCurrent = ui.summary != null)
+            Spacer(Modifier.height(14.dp))
+        }
+        ui.summary?.let { d ->
+            RefreshSummaryCard(
+                d, ui.results, isToday = isToday, expanded = summaryExpanded, onToggle = onToggleSummary,
+                selectedKey = ui.filter?.key, onPickInterest = onPickInterest, onRetry = onRetry,
+            )
+            Spacer(Modifier.height(14.dp))
+        }
         ui.weather?.let {
             WeatherChip(it)
             Spacer(Modifier.height(14.dp))
         }
-        ui.headline?.let { HeadlineCard(it, ui.itemCount) }
+        if (ui.itemCount > 0) ui.headline?.let { HeadlineCard(it, ui.itemCount) }
     }
 }
 
@@ -436,42 +463,26 @@ private fun HeadlineCard(headline: String, count: Int) {
 }
 
 @Composable
-private fun PreparingBanner() {
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = MaterialTheme.colorScheme.onSecondaryContainer)
-            Spacer(Modifier.width(14.dp))
-            Text("aissist is reading the news, feeds and papers for you…", style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer)
-        }
-    }
-}
-
-@Composable
-private fun FailedBanner(error: String, onRetry: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(20.dp), color = c.errorContainer) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.ErrorOutline, null, tint = c.onErrorContainer, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(12.dp))
-                Text("The last digest didn't finish", style = MaterialTheme.typography.titleSmall, color = c.onErrorContainer)
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(error, style = MaterialTheme.typography.bodySmall, color = c.onErrorContainer, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            TextButton(onClick = onRetry, modifier = Modifier.align(Alignment.End)) { Text("Try again", color = c.onErrorContainer) }
-        }
-    }
-}
-
-@Composable
 private fun NothingYet(isToday: Boolean, onGenerate: () -> Unit) {
     com.aissist.ui.common.EmptyState(
         icon = Icons.Filled.WbTwilight,
         title = if (isToday) "Nothing here yet" else "Nothing on this day",
-        body = if (isToday) "Your digest is prepared every morning. You can also ask for one now." else "No items were kept for this day.",
+        body = if (isToday) "Your digest is prepared every morning. You can also ask for one now." else "This refresh is no longer on this phone.",
         action = if (isToday) ({ Button(onClick = onGenerate) { Text("Prepare my digest now") } }) else null,
+    )
+}
+
+@Composable
+private fun NothingNew(ui: DigestUi, isToday: Boolean) {
+    val hidden = (ui.summary?.nItems ?: 0) > 0
+    com.aissist.ui.common.EmptyState(
+        icon = if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.WbTwilight,
+        title = if (hidden) "Everything here is hidden" else "Nothing new this time",
+        body = when {
+            hidden -> "You hid every item of this refresh."
+            isToday -> "This refresh found nothing new for your interests. Earlier suggestions are in the Archive."
+            else -> "This refresh found nothing new."
+        },
     )
 }
 

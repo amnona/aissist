@@ -82,6 +82,22 @@ object Fmt {
         }
     }
 
+    /** "Today 14:07", "Yesterday 06:31", "Mon 22 Dec 06:31", "30 Dec 2025 06:31". */
+    fun dayAndTime(ms: Long, zone: ZoneId = ZoneId.systemDefault(), today: LocalDate = LocalDate.now(zone), locale: Locale = Locale.getDefault()): String {
+        val t = java.time.Instant.ofEpochMilli(ms).atZone(zone)
+        return relativeDay(t.toLocalDate().toString(), today, locale) + " " + t.format(DateTimeFormatter.ofPattern("HH:mm", locale))
+    }
+
+    /** "45 s", "1 min 11 s", "12 min". */
+    fun duration(ms: Long): String {
+        val s = (ms / 1000).coerceAtLeast(0)
+        return when {
+            s < 60 -> "$s s"
+            s < 600 && s % 60 != 0L -> "${s / 60} min ${s % 60} s"
+            else -> "${Math.round(s / 60.0)} min"
+        }
+    }
+
     fun usd(v: Double): String = if (v < 0.995) "${Math.round(v * 100)}¢" else "$%.2f".format(v)
 }
 

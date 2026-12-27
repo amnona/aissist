@@ -7,14 +7,18 @@ import com.aissist.engine.KeyInfo
 import com.aissist.engine.LlmException
 import com.aissist.engine.OpenRouter
 import com.aissist.engine.Pipeline
+import com.aissist.engine.STALE_RUNNING
 import com.aissist.engine.newFeedbackCount
 import com.aissist.engine.refreshProfile
 import com.aissist.engine.sources.geocode
 import com.aissist.engine.strings
 import com.aissist.sync.CloudSync
 import com.aissist.work.DigestWorker
+import androidx.work.WorkInfo
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,16 +51,26 @@ class Repository(
     private val feedbackLock = Mutex()
     private val seenThisSession: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /** When "Refresh now" was last asked for in this process (to show "starting" until the run appears). */
+    private val refreshRequestedAt = MutableStateFlow<Long?>(null)
+
     private fun now() = System.currentTimeMillis()
 
-    // ------------------------------------------------------------------ digests and items
+    // ------------------------------------------------------------------ refreshes and items
 
-    fun digests(): Flow<List<Digest>> = combine(db.runs().observeAll(), db.items().countsByDate()) { runs, counts ->
-        buildDigests(runs, counts.associate { it.digestDate to it.n })
+    /** Every refresh, newest first. */
+    fun digests(): Flow<List<Digest>> = combine(db.runs().observeAll(), db.items().countsByRun()) { runs, counts ->
+        buildDigests(runs, counts, now())
     }
 
-    fun digest(date: String): Flow<Digest?> = digests().map { list -> list.firstOrNull { it.date == date } }
-    fun items(date: String): Flow<List<ItemEntity>> = db.items().forDate(date)
+    /** What Today shows, what is being prepared, and whether a requested refresh is still waiting to start. */
+    fun refreshState(): Flow<RefreshState> =
+        combine(digests(), DigestWorker.manualWork(context), refreshRequestedAt) { list, work, requested ->
+            refreshStateOf(list, work.map { it.state }, requested)
+        }.distinctUntilChanged()
+
+    fun digest(runId: String): Flow<Digest?> = digests().map { list -> list.firstOrNull { it.runId == runId } }
+    fun items(runId: String): Flow<List<ItemEntity>> = db.items().forRun(runId)
     fun allItems(): Flow<List<ItemEntity>> = db.items().observeAll()
     fun pendingSync(): Flow<Int> = db.pending().count()
     fun profileFlow(): Flow<UserProfile> = db.profile().observe().map { it ?: UserProfile() }
@@ -241,9 +255,10 @@ class Repository(
     suspend fun startRun(): String {
         if (!settings.current().hasApiKey) return "Add your OpenRouter API key in Settings first"
         if (db.interests().list().none { it.enabled }) return "Add an interest first (Settings → Your interests)"
-        if (pipeline.isRunning) return "A digest is already being prepared"
+        if (pipeline.isRunning) return "A refresh is already running"
+        refreshRequestedAt.value = now()
         DigestWorker.runNow(context)
-        return "On it: your digest is being prepared…"
+        return "Refreshing: new suggestions will replace Today's, and those move to the Archive"
     }
 
     /** Pull-to-refresh: syncs with the cloud copy when sync is on. */
@@ -252,28 +267,45 @@ class Repository(
     }
 
     companion object {
-        fun buildDigests(runs: List<RunEntity>, counts: Map<String, Int>): List<Digest> {
-            val byDate = runs.groupBy { it.digestDate }
-            val dates = (byDate.keys + counts.keys).toSortedSet(compareByDescending<String> { it })
-            return dates.map { date ->
-                val rs = byDate[date].orEmpty().sortedByDescending { it.startedAt }
-                val latest = rs.firstOrNull()
-                val done = rs.firstOrNull { it.status == "done" }
-                val source = done ?: latest
+        /**
+         * One entry per run, newest first. Items whose run row is missing (not synced yet, or from an
+         * old import) get an entry of their own. A run "running" for hours was killed: it counts as failed.
+         */
+        fun buildDigests(runs: List<RunEntity>, counts: List<RunCount>, now: Long): List<Digest> {
+            val byRun = counts.associateBy { it.runId }
+            val fromRuns = runs.map { r ->
+                val stale = r.status == "running" && now - r.startedAt > STALE_RUNNING.toMillis()
                 Digest(
-                    date = date,
-                    headline = source?.headline,
-                    weather = source?.weather ?: rs.firstNotNullOfOrNull { it.weather },
-                    nItems = counts[date] ?: 0,
-                    status = when {
-                        rs.any { it.status == "running" } -> "running"
-                        latest == null -> "done"
-                        else -> latest.status
+                    runId = r.id, date = r.digestDate, trigger = r.trigger,
+                    status = if (stale) "failed" else r.status,
+                    startedAt = r.startedAt, finishedAt = r.finishedAt, headline = r.headline, weather = r.weather,
+                    // The run's own count arrives with it; the item rows may land a moment later (or sync later).
+                    nItems = maxOf(byRun[r.id]?.n ?: 0, r.nItems), costUsd = r.costUsd,
+                    error = if (stale) "This refresh stopped before it finished" else r.error,
+                    results = if (!stale) r.results else r.results.map {
+                        if (it.status == InterestResult.PENDING) it.copy(status = InterestResult.FAILED, message = "the run stopped") else it
                     },
-                    costUsd = rs.sumOf { it.costUsd },
-                    error = latest?.takeIf { it.status == "failed" }?.error,
                 )
             }
+            val known = runs.mapTo(HashSet()) { it.id }
+            val orphans = counts.filter { it.runId !in known }.map { c ->
+                Digest(runId = c.runId, date = c.digestDate, trigger = "unknown", status = "done", startedAt = c.firstAt, nItems = c.n)
+            }
+            return (fromRuns + orphans).sortedWith(compareByDescending<Digest> { it.startedAt }.thenByDescending { it.runId })
+        }
+
+        /**
+         * Today shows the newest finished refresh; a newer one still running is shown as progress.
+         * [manualWork]: states of the "refresh now" job; [requestedAt]: when it was asked for.
+         */
+        fun refreshStateOf(list: List<Digest>, manualWork: List<WorkInfo.State>, requestedAt: Long?): RefreshState {
+            val running = list.firstOrNull()?.takeIf { it.isRunning }
+            val current = list.firstOrNull { !it.isRunning }
+            val waiting = manualWork.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED }
+            // The job starts with a cloud sync, so its run can take a moment to appear.
+            val starting = manualWork.any { it == WorkInfo.State.RUNNING } && requestedAt != null &&
+                list.none { it.startedAt >= requestedAt }
+            return RefreshState(current = current, running = running, queued = running == null && (waiting || starting))
         }
 
         fun friendlyError(e: Throwable): String = when (e) {
@@ -305,3 +337,8 @@ fun localDate(ms: Long, zone: ZoneId): LocalDate = java.time.Instant.ofEpochMill
 
 internal fun JsonObject.withStrings(key: String, values: List<String>): JsonObject =
     JsonObject(this + (key to JsonArray(values.map { JsonPrimitive(it) })))
+
+/** [current]: the refresh Today shows. [running]: one being prepared now. [queued]: asked for, not started yet. */
+data class RefreshState(val current: Digest? = null, val running: Digest? = null, val queued: Boolean = false) {
+    val busy: Boolean get() = running != null || queued
+}

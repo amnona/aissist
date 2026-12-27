@@ -27,7 +27,7 @@ Without `app/google-services.json` the app builds and works fully, but cloud syn
 2. **Interests.** Settings → *Your interests* → *Add interest*. You can also import them (step 3).
 3. **Optional: import from the server version.** Use *Import from server* on the setup screen or in Settings, or scan the old `aissist://setup` QR code. Enter the server address and token, as the old app used them. The import copies your profile, interests, standing requests, taste profile, and every past item with its feedback. It changes nothing on the server, and you can run it again without creating duplicates.
 
-The digest is prepared every day at your digest time (Settings → *Daily digest at*). An hourly check also catches up if the phone was off. *Prepare my digest now* runs one right away.
+The digest is prepared every day at your digest time (Settings → *Daily digest at*). An hourly check also catches up if the phone was off. *Refresh suggestions now* (Settings) runs one right away: a progress card on Today and the Settings row show each interest as it finishes, and a notification says when it's done, even if you already got one today. The new suggestions replace Today's, and the replaced ones move to the Archive.
 
 ## Costs
 
@@ -60,10 +60,10 @@ You pay OpenRouter directly. A typical day is one curation call per interest, on
 
 | Screen | |
 |---|---|
-| **Today** | Headline, weather, and the day's items in a random order that stays the same all day. Swipe right for 👍 or left for 👎. Tap an item for details, then swipe left/right to page through the others; when you close it, the list is at the item you were last reading. **Filter** in the bottom bar narrows the list to one interest. If a digest failed, a banner says why and offers *Try again*. Pull to refresh syncs with the cloud copy. |
-| **Archive** | Every past digest, with search and filters. |
+| **Today** | The newest refresh. At the top, a summary card shows when it ran, whether it was automatic or triggered by you, and each interest's result: how many items it added, nothing new (and why), or failed (and why). Tap an interest there to see only its items; tap the card's header to fold it. Below are the headline, weather, and the items in a random order that stays the same for the refresh. Swipe right for 👍 or left for 👎. Tap an item for details, then swipe left/right to page through the others; when you close it, the list is at the item you were last reading. **Filter** in the bottom bar narrows the list to one interest. If the whole refresh failed, the summary card says why and offers *Try again*. Pull to refresh syncs with the cloud copy. |
+| **Archive** | Every earlier refresh (one card each: when, automatic or triggered, item count, failed interests), with search and filters over all items. |
 | **Detail view** | Summary, why it was picked, and extras your requests asked for (an abstract, a video, tickets). Reason chips, a comment, and *Ask aissist to add something to items like this*. |
-| **Settings** | Your interests, *What aissist knows about me* (taste profile), your requests, about you, location, digest time, language. Also *OpenRouter* (key, spend, models), *Cloud sync*, notifications, *Prepare a fresh digest now*, and *Import from an aissist server*. |
+| **Settings** | Your interests, *What aissist knows about me* (taste profile), your requests, about you, location, digest time, language. Also *OpenRouter* (key, spend, models), *Cloud sync*, notifications, *Refresh suggestions now* (with live status and the last refresh's result), and *Import from an aissist server*. |
 
 ## Code map (`app/src/main/java/com/aissist/`)
 

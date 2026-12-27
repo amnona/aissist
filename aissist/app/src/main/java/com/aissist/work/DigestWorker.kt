@@ -13,11 +13,12 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.aissist.AissistApp
-import com.aissist.data.Repository
+import com.aissist.data.RunEntity
 import com.aissist.data.UserProfile
 import com.aissist.engine.isDigestDue
 import com.aissist.engine.isProfileDue
@@ -29,6 +30,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.Flow
 
 /**
  * The phone's daily job: at the run time (and hourly as a safety net, which also catches up after
@@ -55,7 +57,7 @@ class DigestWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             runCatching { setForeground(getForegroundInfo()) }
             val run = c.pipeline.runDigest(if (manual) "manual" else "scheduled")
             Log.i(TAG, "digest run: ${run?.status} ${run?.nItems} items")
-            if (run?.status == "done") notifyIfNew(today)
+            if (run != null) notifyFinished(run, manual, today)
         } else if (ready) {
             val latest = c.store.tasteProfile()
             if (isProfileDue(p, latest, newFeedbackCount(c.store), now)) {
@@ -68,13 +70,19 @@ class DigestWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         return Result.success()
     }
 
-    private suspend fun notifyIfNew(today: String) {
+    /**
+     * A refresh the user asked for always reports back, whatever happened. The daily one notifies
+     * once a day, and only when it found something.
+     */
+    private suspend fun notifyFinished(run: RunEntity, manual: Boolean, today: String) {
         val c = (applicationContext as AissistApp).container
         val s = c.settings.current()
-        if (!s.notifications || s.lastNotifiedDate == today) return
-        val runs = c.store.runsOn(today)
-        val digest = Repository.buildDigests(runs, mapOf(today to c.database.items().countOn(today))).firstOrNull() ?: return
-        if (digest.nItems > 0 && Notifications.showDigest(applicationContext, digest)) c.settings.setLastNotified(today)
+        if (!s.notifications) return
+        if (manual) {
+            Notifications.showRun(applicationContext, run, manual = true)
+        } else if (run.status == "done" && run.nItems > 0 && s.lastNotifiedDate != today) {
+            if (Notifications.showRun(applicationContext, run, manual = false)) c.settings.setLastNotified(today)
+        }
     }
 
     companion object {
@@ -113,7 +121,11 @@ class DigestWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             WorkManager.getInstance(context).enqueueUniqueWork(MORNING, ExistingWorkPolicy.REPLACE, request)
         }
 
-        /** "Prepare now": runs right away, even if today's digest is already done. */
+        /** The "refresh now" job's states (empty if it never ran). */
+        fun manualWork(context: Context): Flow<List<WorkInfo>> =
+            WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(NOW)
+
+        /** "Refresh now": runs right away, even if today's digest is already done. */
         fun runNow(context: Context) {
             val request = OneTimeWorkRequestBuilder<DigestWorker>()
                 .setInputData(workDataOf(KEY_MANUAL to true))
