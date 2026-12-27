@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+<channel>
+  <title>Example Science News</title>
+  <link>https://news.example.com/</link>
+  <item>
+    <title>Gut microbes &amp; lipid nanoparticles: a new delivery route</title>
+    <link>https://news.example.com/articles/microbes-lnp?utm_source=rss</link>
+    <description>&lt;p&gt;Researchers show that &lt;b&gt;gut bacteria&lt;/b&gt; change how LNPs are absorbed.&lt;/p&gt;</description>
+    <pubDate>Thu, 24 Dec 2026 08:00:00 GMT</pubDate>
+    <media:content url="https://news.example.com/img/lnp.jpg" medium="image"/>
+  </item>
+  <item>
+    <title>Jazz quartet announces surprise club show tonight</title>
+    <link>https://news.example.com/articles/jazz-tonight</link>
+    <description>Small venue, 21:00. &lt;img src="https://news.example.com/img/jazz.png"&gt;</description>
+    <pubDate>Fri, 25 Dec 2026 06:00:00 GMT</pubDate>
+  </item>
+  <item>
+    <title>An old story from last month</title>
+    <link>https://news.example.com/articles/old</link>
+    <description>Not fresh.</description>
+    <pubDate>Mon, 23 Nov 2026 10:00:00 GMT</pubDate>
+  </item>
+</channel>
+</rss>

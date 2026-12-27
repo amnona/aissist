@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <title>ArXiv Query</title>
+  <entry>
+    <id>http://arxiv.org/abs/2612.01234v1</id>
+    <published>2026-12-23T18:00:00Z</published>
+    <title>Strain-level  dynamics of the
+      human gut microbiome</title>
+    <summary>We profile strain turnover in 1,000 metagenomes.</summary>
+    <author><name>A. Researcher</name></author>
+    <author><name>B. Scientist</name></author>
+    <link href="http://arxiv.org/abs/2612.01234v1" rel="alternate" type="text/html"/>
+    <arxiv:primary_category term="q-bio.GN" scheme="http://arxiv.org/schemas/atom"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.00001v1</id>
+    <published>2026-01-02T18:00:00Z</published>
+    <title>An old paper</title>
+    <summary>Old.</summary>
+    <author><name>C. Old</name></author>
+    <link href="http://arxiv.org/abs/2601.00001v1" rel="alternate" type="text/html"/>
+  </entry>
+</feed>
