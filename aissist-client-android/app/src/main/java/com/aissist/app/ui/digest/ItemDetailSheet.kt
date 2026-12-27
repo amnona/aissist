@@ -116,6 +116,7 @@ fun ItemPagerSheet(
     onComment: (id: String, text: String, chips: List<String>) -> Unit,
     onHide: (String) -> Unit,
     onAskForMore: (ItemEntity) -> Unit,
+    onPageChanged: (String) -> Unit = {},
 ) {
     val pageIds = remember { mutableStateListOf(*ids.toTypedArray()) }
     val pager = rememberPagerState(initialPage = ids.indexOf(startId).coerceAtLeast(0)) { pageIds.size }
@@ -151,6 +152,7 @@ fun ItemPagerSheet(
                 leave(currentId)
                 currentId = id
                 since = SystemClock.elapsedRealtime()
+                onPageChanged(id)
             }
         }
     }
@@ -165,6 +167,7 @@ fun ItemPagerSheet(
         } else {
             currentId = pageIds[pager.currentPage.coerceAtMost(pageIds.lastIndex)]
             since = SystemClock.elapsedRealtime()
+            currentId?.let(onPageChanged)
         }
     }
 

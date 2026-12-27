@@ -15,10 +15,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,7 +61,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class InterestsUi(val loading: Boolean = true, val interests: List<InterestDto> = emptyList(), val message: String? = null)
+/** [error] is set when the list couldn't be loaded at all, so the screen never looks empty because of a network problem. */
+data class InterestsUi(
+    val loading: Boolean = true,
+    val interests: List<InterestDto> = emptyList(),
+    val message: String? = null,
+    val error: String? = null,
+)
 
 class InterestsViewModel(private val repo: Repository) : ViewModel() {
     private val state = MutableStateFlow(InterestsUi())
@@ -66,10 +75,13 @@ class InterestsViewModel(private val repo: Repository) : ViewModel() {
 
     fun load() {
         viewModelScope.launch {
-            state.update { it.copy(loading = true) }
+            state.update { it.copy(loading = true, error = null) }
             runCatching { repo.interests() }
                 .onSuccess { list -> state.value = InterestsUi(loading = false, interests = list.sortedBy { it.position }) }
-                .onFailure { e -> state.update { it.copy(loading = false, message = Repository.friendlyError(e)) } }
+                .onFailure { e ->
+                    val msg = Repository.friendlyError(e)
+                    state.update { if (it.interests.isEmpty()) it.copy(loading = false, error = msg) else it.copy(loading = false, message = msg) }
+                }
         }
     }
 
@@ -102,7 +114,7 @@ class InterestsViewModel(private val repo: Repository) : ViewModel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InterestsScreen(vm: InterestsViewModel, onEdit: (Int?) -> Unit) {
+fun InterestsScreen(vm: InterestsViewModel, onEdit: (Int?) -> Unit, onBack: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -113,7 +125,13 @@ fun InterestsScreen(vm: InterestsViewModel, onEdit: (Int?) -> Unit) {
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
         snackbarHost = { SnackbarHost(snackbar) },
-        topBar = { LargeTopAppBar(title = { Text("Interests", style = MaterialTheme.typography.headlineMedium) }, scrollBehavior = scroll) },
+        topBar = {
+            LargeTopAppBar(
+                title = { Text("Interests", style = MaterialTheme.typography.headlineMedium) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                scrollBehavior = scroll,
+            )
+        },
         floatingActionButton = {
             ExtendedFloatingActionButton(onClick = { onEdit(null) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Add interest") })
         },
@@ -124,7 +142,14 @@ fun InterestsScreen(vm: InterestsViewModel, onEdit: (Int?) -> Unit) {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (!ui.loading && ui.interests.isEmpty()) {
+                val error = ui.error
+                if (!ui.loading && error != null) {
+                    item {
+                        EmptyState(Icons.Filled.CloudOff, "Couldn't load your interests",
+                            "They are stored on the server; the app just couldn't reach it.\n$error",
+                            action = { Button(onClick = vm::load) { Text("Try again") } })
+                    }
+                } else if (!ui.loading && ui.interests.isEmpty()) {
                     item {
                         EmptyState(Icons.Filled.Tune, "What should aissist watch for?",
                             "Add the things you care about: a music scene, a research field, a feed, your garden…")

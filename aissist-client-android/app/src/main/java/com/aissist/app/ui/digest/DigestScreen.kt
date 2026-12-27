@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,17 +79,49 @@ import java.time.LocalDateTime
 
 private const val ITEM_KEY = "item:"
 
+/**
+ * One day's digest. The filter sheet's visibility is hoisted so Today can open it from the bottom bar;
+ * [filterFab] adds a floating Filter button instead, for screens without that bar.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun DigestScreen(vm: DigestViewModel, isToday: Boolean, userName: String?, onBack: (() -> Unit)? = null) {
+fun DigestScreen(
+    vm: DigestViewModel,
+    isToday: Boolean,
+    userName: String?,
+    showFilters: Boolean,
+    onShowFilters: (Boolean) -> Unit,
+    onBack: (() -> Unit)? = null,
+    filterFab: Boolean = false,
+) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val snackbar = remember { SnackbarHostState() }
     var openItemId by rememberSaveable { mutableStateOf<String?>(null) }
     // The pager pages through the list as it was when the item was opened.
     var openIds by remember { mutableStateOf<List<String>?>(null) }
-    var showFilters by rememberSaveable { mutableStateOf(false) }
     var askFor by remember { mutableStateOf<ItemEntity?>(null) }
+    // The item the pager last settled on; the list follows it behind the sheet.
+    var pagedTo by remember { mutableStateOf<String?>(null) }
+    val latestUi by rememberUpdatedState(ui)
+    val density = LocalDensity.current
+    val bottomPadding = if (filterFab) 110.dp else 24.dp
+
+    LaunchedEffect(pagedTo) {
+        val id = pagedTo ?: return@LaunchedEffect
+        val u = latestUi
+        val pos = u.items.indexOfFirst { it.id == id }
+        if (pos < 0) return@LaunchedEffect
+        with(density) {
+            listState.bringIntoView(
+                index = u.rowsAboveItems() + pos,
+                key = ITEM_KEY + id,
+                topClearPx = (if (u.filter != null) 64.dp else 0.dp).roundToPx(),
+                bottomClearPx = (bottomPadding - 24.dp).roundToPx(),
+                marginPx = 12.dp.roundToPx(),
+            )
+        }
+    }
 
     LaunchedEffect(ui.message) {
         ui.message?.let {
@@ -102,9 +135,9 @@ fun DigestScreen(vm: DigestViewModel, isToday: Boolean, userName: String?, onBac
         snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
-            if (ui.itemCount > 0 && ui.filters.size > 1) {
+            if (filterFab && ui.itemCount > 0 && ui.filters.size > 1) {
                 ExtendedFloatingActionButton(
-                    onClick = { showFilters = true },
+                    onClick = { onShowFilters(true) },
                     icon = { Icon(Icons.Filled.FilterList, null) },
                     text = { Text("Filter") },
                 )
@@ -130,19 +163,18 @@ fun DigestScreen(vm: DigestViewModel, isToday: Boolean, userName: String?, onBac
             LazyColumn(
                 state = listState,
                 modifier = if (onBack == null) Modifier.statusBarsPadding() else Modifier,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                // The rows above the items must match rowsAboveItems().
                 item(key = "header") { DigestHeader(ui, isToday, userName, showDate = onBack == null) }
                 ui.filter?.let { f ->
                     stickyHeader(key = "filter") { StopFilterPill(f, onStop = { vm.setFilter(null) }) }
                 }
-                if (ui.status == "running") item(key = "running") { PreparingBanner() }
-                if (!ui.loading && ui.itemCount == 0 && ui.status != "running") {
-                    item(key = "empty") { NothingYet(isToday, onGenerate = vm::generateNow) }
-                }
-                if (ui.filter != null && ui.items.isEmpty()) {
-                    item(key = "filtered-empty") { NothingInFilter(ui.filter!!.title) }
+                if (ui.showPreparing) item(key = "running") { PreparingBanner() }
+                if (ui.showNothingYet) item(key = "empty") { NothingYet(isToday, onGenerate = vm::generateNow) }
+                ui.filter?.takeIf { ui.showNothingInFilter }?.let { f ->
+                    item(key = "filtered-empty") { NothingInFilter(f.title) }
                 }
                 items(ui.items, key = { ITEM_KEY + it.id }) { item ->
                     SwipeRateBox(onRate = { vm.rate(item, it) }, modifier = Modifier.animateItem()) {
@@ -163,13 +195,14 @@ fun DigestScreen(vm: DigestViewModel, isToday: Boolean, userName: String?, onBac
             ids = openIds ?: ui.items.map { it.id }.ifEmpty { listOf(openId) },
             startId = openId,
             lookup = { ui.item(it) },
-            onClose = { openItemId = null; openIds = null },
+            onClose = { openItemId = null; openIds = null; pagedTo = null },
             onViewed = vm::viewed,
             onRate = { item, rating -> vm.rate(item, rating) },
             onOpenLink = vm::linkClicked,
             onComment = vm::comment,
             onHide = vm::dismiss,
             onAskForMore = { askFor = it },
+            onPageChanged = { pagedTo = it },
         )
     }
     askFor?.let { item ->
@@ -186,11 +219,32 @@ fun DigestScreen(vm: DigestViewModel, isToday: Boolean, userName: String?, onBac
             selected = ui.filter?.key,
             onPick = { key ->
                 vm.setFilter(key)
-                showFilters = false
+                onShowFilters(false)
             },
-            onDismiss = { showFilters = false },
+            onDismiss = { onShowFilters(false) },
         )
     }
+}
+
+private val DigestUi.showPreparing get() = status == "running"
+private val DigestUi.showNothingYet get() = !loading && itemCount == 0 && status != "running"
+private val DigestUi.showNothingInFilter get() = filter != null && items.isEmpty()
+
+/** How many list rows come before the first item. */
+private fun DigestUi.rowsAboveItems(): Int =
+    1 + listOf(filter != null, showPreparing, showNothingYet, showNothingInFilter).count { it }
+
+/**
+ * Scrolls instantly so the row at [index] (with [key]) is fully visible, leaving [topClearPx] for the
+ * pinned filter pill. Does nothing if the row is already in view.
+ */
+private suspend fun LazyListState.bringIntoView(index: Int, key: Any, topClearPx: Int, bottomClearPx: Int, marginPx: Int) {
+    val info = layoutInfo
+    val row = info.visibleItemsInfo.firstOrNull { it.key == key }
+    val top = info.viewportStartOffset + topClearPx
+    val bottom = info.viewportEndOffset - bottomClearPx
+    if (row != null && row.offset >= top && row.offset + row.size <= bottom) return
+    scrollToItem(index, -(topClearPx + marginPx))
 }
 
 /** Pinned under the header while a filter is on; tapping it shows everything again. */

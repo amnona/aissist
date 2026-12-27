@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
@@ -13,8 +14,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Today
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -28,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -120,12 +124,11 @@ private fun AskForNotifications() {
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
-private val TABS = listOf(
-    Tab("today", "Today", Icons.Filled.Today),
-    Tab("archive", "Archive", Icons.Filled.History),
-    Tab("interests", "Interests", Icons.Filled.Tune),
-    Tab("settings", "Settings", Icons.Filled.Settings),
-)
+private const val TODAY = "today"
+private val TODAY_TAB = Tab(TODAY, "Today", Icons.Filled.Today)
+private val ARCHIVE_TAB = Tab("archive", "Archive", Icons.Filled.History)
+private val SETTINGS_TAB = Tab("settings", "Settings", Icons.Filled.Settings)
+private val TAB_ROUTES = setOf(TODAY_TAB.route, ARCHIVE_TAB.route, SETTINGS_TAB.route)
 
 @Composable
 private fun MainScaffold(container: AppContainer, userName: String?) {
@@ -133,44 +136,61 @@ private fun MainScaffold(container: AppContainer, userName: String?) {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val repo = container.repository
+    // Today's digest lives at this level so the bottom bar's Filter button can see and change its filter.
+    val today = viewModel(key = TODAY) { DigestViewModel(repo, null) }
+    val todayUi by today.ui.collectAsStateWithLifecycle()
+    var showTodayFilters by rememberSaveable { mutableStateOf(false) }
+
+    fun goTo(tabRoute: String) = nav.navigate(tabRoute) {
+        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.navigationBars,
         bottomBar = {
-            if (TABS.any { it.route == route }) {
+            if (route in TAB_ROUTES) {
                 NavigationBar {
-                    TABS.forEach { tab ->
-                        NavigationBarItem(
-                            selected = route == tab.route,
-                            onClick = {
-                                nav.navigate(tab.route) {
-                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = { Icon(tab.icon, null) },
-                            label = { Text(tab.label) },
-                        )
-                    }
+                    TabItem(TODAY_TAB, route) { goTo(it) }
+                    TabItem(ARCHIVE_TAB, route) { goTo(it) }
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = {
+                            if (route != TODAY) goTo(TODAY)
+                            showTodayFilters = true
+                        },
+                        icon = {
+                            BadgedBox(badge = { if (todayUi.filter != null) Badge() }) {
+                                Icon(Icons.Filled.FilterList, null)
+                            }
+                        },
+                        label = { Text("Filter") },
+                    )
+                    TabItem(SETTINGS_TAB, route) { goTo(it) }
                 }
             }
         },
     ) { padding ->
-        NavHost(nav, startDestination = "today", modifier = Modifier.padding(bottom = padding.calculateBottomPadding())) {
-            composable("today") {
-                DigestScreen(viewModel { DigestViewModel(repo, null) }, isToday = true, userName = userName)
+        NavHost(nav, startDestination = TODAY, modifier = Modifier.padding(bottom = padding.calculateBottomPadding())) {
+            composable(TODAY) {
+                DigestScreen(today, isToday = true, userName = userName,
+                    showFilters = showTodayFilters, onShowFilters = { showTodayFilters = it })
             }
             composable("day/{date}") { e ->
                 val date = e.arguments?.getString("date").orEmpty()
-                DigestScreen(viewModel { DigestViewModel(repo, date) }, isToday = false, userName = userName, onBack = { nav.popBackStack() })
+                var showFilters by rememberSaveable { mutableStateOf(false) }
+                DigestScreen(viewModel { DigestViewModel(repo, date) }, isToday = false, userName = userName,
+                    showFilters = showFilters, onShowFilters = { showFilters = it },
+                    onBack = { nav.popBackStack() }, filterFab = true)
             }
             composable("archive") {
                 ArchiveScreen(viewModel { ArchiveViewModel(repo) }, onOpenDay = { nav.navigate("day/$it") })
             }
             composable("interests") {
-                InterestsScreen(viewModel { InterestsViewModel(repo) }, onEdit = { id -> nav.navigate("interest/${id ?: -1}") })
+                InterestsScreen(viewModel { InterestsViewModel(repo) }, onEdit = { id -> nav.navigate("interest/${id ?: -1}") },
+                    onBack = { nav.popBackStack() })
             }
             composable("interest/{id}") { e ->
                 val id = e.arguments?.getString("id")?.toIntOrNull()?.takeIf { it >= 0 }
@@ -178,6 +198,7 @@ private fun MainScaffold(container: AppContainer, userName: String?) {
             }
             composable("settings") {
                 SettingsScreen(viewModel { SettingsViewModel(repo, container.settings) },
+                    onInterests = { nav.navigate("interests") },
                     onTasteProfile = { nav.navigate("profile") }, onRequests = { nav.navigate("requests") })
             }
             composable("requests") {
@@ -188,4 +209,14 @@ private fun MainScaffold(container: AppContainer, userName: String?) {
             }
         }
     }
+}
+
+@Composable
+private fun RowScope.TabItem(tab: Tab, route: String?, onSelect: (String) -> Unit) {
+    NavigationBarItem(
+        selected = route == tab.route,
+        onClick = { onSelect(tab.route) },
+        icon = { Icon(tab.icon, null) },
+        label = { Text(tab.label) },
+    )
 }

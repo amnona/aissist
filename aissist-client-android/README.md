@@ -26,11 +26,10 @@ The phone needs to reach the server. With Tailscale (`tailscale serve --bg 8000`
 
 | Screen | |
 |---|---|
-| **Today** | Headline, weather, and the day's items in a random order that stays the same all day. Swipe a card right for 👍 or left for 👎. Tap it for the detail view, then swipe left/right to page through the other items. **Filter** (bottom) narrows the list to one interest; the red *Stop filter* pill at the top clears it. Pull to refresh. |
+| **Today** | Headline, weather, and the day's items in a random order that stays the same all day. Swipe a card right for 👍 or left for 👎. Tap it for the detail view, then swipe left/right to page through the other items; when you close it, the list is at the item you were last reading. **Filter** in the bottom bar narrows the list to one interest (a red dot shows a filter is on); the red *Stop filter* pill at the top clears it. Pull to refresh. |
 | **Archive** | Every past digest, with search and filters (liked, category). Works offline. |
-| **Interests** | What aissist looks for. Add, edit, reorder, switch off. **Preview** shows what an interest would find today. |
 | **Detail view** | Summary, why it was picked, and any extras your requests asked for (an abstract, a YouTube video, tickets). Reason chips, a comment, and *Ask aissist to add something to items like this*, which saves a standing request. |
-| **Settings** | About you (free text the LLM reads), location, daily digest time, language, notifications, *What aissist knows about me* (the taste profile learned from your feedback), and *Your requests* (turn standing requests on or off, add or remove them). |
+| **Settings** | *Your interests* (what aissist looks for: add, edit, reorder, switch off; **Preview** shows what an interest would find today), about you (free text the LLM reads), location, daily digest time, language, notifications, *What aissist knows about me* (the taste profile learned from your feedback), and *Your requests* (turn standing requests on or off, add or remove them). |
 
 ## How feedback gets to the server
 

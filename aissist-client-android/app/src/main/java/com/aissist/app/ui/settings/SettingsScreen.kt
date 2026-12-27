@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -55,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
@@ -167,7 +169,7 @@ class SettingsViewModel(private val repo: Repository, private val settings: Sett
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: SettingsViewModel, onTasteProfile: () -> Unit, onRequests: () -> Unit) {
+fun SettingsScreen(vm: SettingsViewModel, onInterests: () -> Unit, onTasteProfile: () -> Unit, onRequests: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -190,35 +192,13 @@ fun SettingsScreen(vm: SettingsViewModel, onTasteProfile: () -> Unit, onRequests
                 .imePadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Card(onClick = onTasteProfile, shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Psychology, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(32.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("What aissist knows about me", style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer)
-                        Text("The taste profile learned from your feedback", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-            }
-
-            Card(onClick = onRequests, shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
-                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.AddComment, null, tint = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.size(30.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Your requests", style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer)
-                        Text("Extras aissist adds to items, like videos or abstracts", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
-                }
-            }
+            val c = MaterialTheme.colorScheme
+            LinkCard(Icons.Filled.Tune, "Your interests", "What aissist looks for every day",
+                c.secondaryContainer, c.onSecondaryContainer, onInterests)
+            LinkCard(Icons.Filled.Psychology, "What aissist knows about me", "The taste profile learned from your feedback",
+                c.primaryContainer, c.onPrimaryContainer, onTasteProfile)
+            LinkCard(Icons.Filled.AddComment, "Your requests", "Extras aissist adds to items, like videos or abstracts",
+                c.tertiaryContainer, c.onTertiaryContainer, onRequests)
 
             Section("About you") {
                 OutlinedTextField(ui.about, vm::setAbout, label = { Text("In your own words") },
@@ -317,5 +297,21 @@ private fun SettingRow(icon: ImageVector, title: String, subtitle: String, onCli
             if (onClick != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         HorizontalDivider(Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    }
+}
+
+/** A tappable card that opens another screen. */
+@Composable
+private fun LinkCard(icon: ImageVector, title: String, subtitle: String, container: Color, content: Color, onClick: () -> Unit) {
+    Card(onClick = onClick, shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = container)) {
+        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = content, modifier = Modifier.size(30.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = content)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = content)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = content)
+        }
     }
 }
