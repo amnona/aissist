@@ -31,6 +31,19 @@ class FormatTest {
         assertEquals("Tonight · 18:00", t("2026-12-25T18:00:00"))
     }
 
+    @Test fun eventTimeForADateWithoutATime() {
+        assertEquals("Today", t("2026-12-25"))
+        assertEquals("Tomorrow", t("2026-12-26"))
+        assertEquals("Tue", t("2026-12-29"))
+        assertEquals("Sat 9 Jan → Mon 11 Jan", t("2027-01-09", "2027-01-11"))
+        assertEquals("Tue 29 Dec → Thu 31 Dec", t("2026-12-29", "2026-12-31"))
+        assertEquals("Tomorrow → Sun 27 Dec", t("2026-12-26", "2026-12-27"))
+        // Older versions stored a date as local midnight.
+        assertEquals("Tomorrow", t("2026-12-26T00:00:00"))
+        // A timed start with an end date.
+        assertEquals("Sat 9 Jan · 10:00 → Mon 11 Jan", t("2027-01-09T10:00:00+02:00", "2027-01-11"))
+    }
+
     @Test fun eventTimeHandlesMissingOrBadInput() {
         assertNull(t(null))
         assertNull(t(""))

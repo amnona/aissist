@@ -62,17 +62,21 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.aissist.data.CalendarEvents
 import com.aissist.data.ItemEntity
 import com.aissist.data.links
 import com.aissist.data.opened
 import com.aissist.data.seen
 import com.aissist.ui.common.BrokenImages
+import com.aissist.ui.common.CalendarIconButton
 import com.aissist.ui.common.Categories
 import com.aissist.ui.common.CategoryPill
 import com.aissist.ui.common.Fmt
 import com.aissist.ui.common.UrgencyBadge
 import com.aissist.ui.common.accent
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -145,7 +149,14 @@ fun SwipeRateBox(onRate: (Int) -> Unit, modifier: Modifier = Modifier, content: 
 }
 
 @Composable
-fun ItemCard(item: ItemEntity, onClick: () -> Unit, onRate: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun ItemCard(
+    item: ItemEntity,
+    onClick: () -> Unit,
+    onRate: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    inCalendar: Boolean = false,
+    onAddToCalendar: (() -> Unit)? = null,
+) {
     val style = Categories.of(item.category)
     val accent = style.accent()
     val colors = MaterialTheme.colorScheme
@@ -218,11 +229,19 @@ fun ItemCard(item: ItemEntity, onClick: () -> Unit, onRate: (Int) -> Unit, modif
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (onAddToCalendar != null && (inCalendar || item.isUpcomingEvent())) {
+                    CalendarIconButton(inCalendar, accent, onAddToCalendar)
+                }
                 RateButtons(item.rating, onRate)
             }
         }
     }
 }
+
+/** Has a date that hasn't passed yet, so it can go into the calendar. */
+@Composable
+fun ItemEntity.isUpcomingEvent(): Boolean =
+    remember(eventStart, eventEnd) { CalendarEvents.canAdd(this, Instant.now(), ZoneId.systemDefault()) }
 
 /** A small hint that the detail view has extras a standing request asked for (a video, an abstract). */
 @Composable

@@ -46,11 +46,12 @@ fun todayContext(p: UserProfile, weather: WeatherInfo?, now: Instant = Instant.n
 
 data class PassiveStats(
     var shown: Int = 0, var seen: Int = 0, var opened: Int = 0, var clicked: Int = 0,
-    var liked: Int = 0, var disliked: Int = 0, var dismissed: Int = 0,
+    var liked: Int = 0, var disliked: Int = 0, var dismissed: Int = 0, var calendar: Int = 0,
 ) {
     fun line(): String =
         if (shown == 0) "No items shown for this interest in the last 30 days."
-        else "Last 30 days: $shown shown, $seen seen, $opened opened, $clicked links clicked, $liked 👍, $disliked 👎, $dismissed dismissed."
+        else "Last 30 days: $shown shown, $seen seen, $opened opened, $clicked links clicked, " +
+            (if (calendar > 0) "$calendar added to calendar, " else "") + "$liked 👍, $disliked 👎, $dismissed dismissed."
 }
 
 fun feedbackLine(item: ItemEntity): String {
@@ -59,6 +60,7 @@ fun feedbackLine(item: ItemEntity): String {
     item.comment?.let { s += " — “${it.trim()}”" }
     if (item.reasonChips.isNotEmpty()) s += " [${item.reasonChips.joinToString(", ")}]"
     val passive = when {
+        item.calendarAt != null -> "added to calendar"
         item.linkClickedAt != null -> "opened link"
         item.openedAt != null -> "read details"
         else -> null
@@ -77,6 +79,7 @@ suspend fun passiveStats(store: EngineStore, interestId: String, now: Instant, d
         if (it.rating > 0) st.liked++
         if (it.rating < 0) st.disliked++
         if (it.dismissedAt != null) st.dismissed++
+        if (it.calendarAt != null) st.calendar++
     }
     return st
 }
@@ -128,7 +131,7 @@ Rules:
 - Base every item on exactly one candidate: set candidate_id to its id and copy its url exactly. If there are no candidates (interest type "knowledge"), set candidate_id and url to null and draw on general knowledge plus today's date, season and weather.
 - Quality over quantity: return at most {max_items} item(s), and an empty list when nothing is a good match. Never repeat something already shown.
 - Learn from the feedback: favour what the user liked and the reasons they gave; avoid what they disliked, dismissed or ignored.
-- Events must be today or later; drop past events. Take dates and times from the candidate; if the time is unknown leave event_start null. Use ISO 8601 with the local offset.
+- Events must be today or later; drop past events. Take dates and times from the candidate. Use ISO 8601 with the local offset; if only the date is known, give just the date (YYYY-MM-DD); with no date at all, leave event_start null.
 - Write in {language}. Title ≤ 80 characters, specific (names, places). Summary: 2–3 concrete sentences (what, who, when, where). why_relevant: one short line tying it to the user's taste.
 - relevance is calibrated: 0.9+ only for near-perfect matches, below 0.4 means don't include it.
 - urgency: "today" if it happens or needs action today, "soon" if within ~7 days, else "fyi".

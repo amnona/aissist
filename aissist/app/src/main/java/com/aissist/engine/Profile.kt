@@ -20,7 +20,7 @@ Write the updated profile in {language}, at most ~450 words, as markdown with th
 ## One section per interest (use the interest title): concrete likes, dislikes, patterns (artists, venues, genres, topics, methods, authors, sources)
 ## Logistics & timing (distances, days, times, prices, formats that work or don't)
 ## Avoid
-Only state what the evidence supports. Keep points from the current profile that are still valid, update ones contradicted by newer feedback, and drop stale guesses. Written comments outweigh thumbs; thumbs outweigh passive signals ("seen, not opened" is a weak negative; "opened link" or long reading time is a weak positive)."""
+Only state what the evidence supports. Keep points from the current profile that are still valid, update ones contradicted by newer feedback, and drop stale guesses. Written comments outweigh thumbs; thumbs outweigh passive signals ("seen, not opened" is a weak negative; "opened link" or long reading time is a weak positive). "added to calendar" means they plan to go: as strong as a 👍."""
 
 fun profileLine(item: ItemEntity, interestTitle: String?): String {
     val mark = when (item.rating) { 1 -> "👍"; -1 -> "👎"; else -> "·" }
@@ -34,6 +34,7 @@ fun profileLine(item: ItemEntity, interestTitle: String?): String {
         item.seenAt != null && item.rating == 0 -> passive += "seen, not opened"
     }
     if (item.dismissedAt != null) passive += "dismissed"
+    if (item.calendarAt != null) passive += "added to calendar"
     if (item.dwellMs >= 15_000) passive += "read ${item.dwellMs / 1000}s"
     if (passive.isNotEmpty()) bits += "(${passive.joinToString(", ")})"
     return bits.joinToString(" ")

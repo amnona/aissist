@@ -1,6 +1,7 @@
 package com.aissist.data
 
 import android.content.Context
+import android.util.Log
 import com.aissist.engine.Http
 import com.aissist.engine.HttpStatusException
 import com.aissist.engine.KeyInfo
@@ -15,6 +16,8 @@ import com.aissist.engine.strings
 import com.aissist.sync.CloudSync
 import com.aissist.work.DigestWorker
 import androidx.work.WorkInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -22,6 +25,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -33,6 +37,8 @@ import javax.net.ssl.SSLException
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
+
+private const val TAG = "aissist-repo"
 
 /**
  * What the screens use. Everything is read from and written to the local database; the engine
@@ -107,6 +113,97 @@ class Repository(
     suspend fun linkClicked(id: String) = updateItem(id) { it.copy(linkClickedAt = it.linkClickedAt ?: now()) }
 
     suspend fun dismiss(id: String) = updateItem(id) { it.copy(dismissedAt = it.dismissedAt ?: now()) }
+
+    // ------------------------------------------------------------------ calendar
+
+    /** Items this phone put into a calendar: item id to event id. */
+    fun calendarLinks(): Flow<Map<String, Long>> =
+        db.calendarLinks().observeAll().map { links -> links.associate { it.itemId to it.eventId } }
+
+    suspend fun setCalendarTarget(target: CalendarTarget) = settings.setCalendarTarget(target)
+
+    fun hasCalendarAccess(): Boolean = DeviceCalendar.hasPermission(context)
+
+    /** Calendars events can go into (none without calendar access). */
+    suspend fun calendars(): List<CalendarInfo> =
+        if (!hasCalendarAccess()) emptyList()
+        else withContext(Dispatchers.IO) { runCatching { DeviceCalendar.writable(context) }.getOrDefault(emptyList()) }
+
+    fun requestCalendarSync(calendars: List<CalendarInfo>) = DeviceCalendar.requestSync(calendars)
+
+    private suspend fun zone(): ZoneId = runCatching { ZoneId.of(store.profile().timezone) }.getOrDefault(ZoneId.systemDefault())
+
+    private suspend fun markCalendar(id: String) = updateItem(id) { if (it.calendarAt != null) null else it.copy(calendarAt = now()) }
+
+    /**
+     * "Add to calendar": into [calendarId] if given, else into the calendar the setting points to (by
+     * default the one named "aissist"). If that isn't possible it says what to do instead: show the
+     * event that is already there, let the user choose a calendar, or open the Calendar app's form.
+     */
+    suspend fun addToCalendar(itemId: String, calendarId: Long? = null): CalendarResult {
+        val item = db.items().get(itemId) ?: return CalendarResult.Failed("That item is gone")
+        val event = CalendarEvents.from(item, zone()) ?: return CalendarResult.Failed("This item has no date")
+        if (!hasCalendarAccess()) return CalendarResult.Form(event).also { markCalendar(itemId) }
+        return try {
+            withContext(Dispatchers.IO) { addWithAccess(itemId, event, calendarId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "adding to the calendar failed", e)
+            CalendarResult.Failed("Couldn't add it to the calendar: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private suspend fun addWithAccess(itemId: String, event: CalendarEvent, calendarId: Long?): CalendarResult {
+        db.calendarLinks().get(itemId)?.let { link ->
+            if (DeviceCalendar.exists(context, link.eventId)) return CalendarResult.AlreadyIn(link.eventId, link.startMs)
+            db.calendarLinks().delete(itemId) // the user deleted it in the calendar: add it again
+        }
+        val calendars = DeviceCalendar.writable(context)
+        val target = settings.current().calendarTarget
+        if ((calendarId == null && target == CalendarTarget.App) || calendars.isEmpty()) {
+            markCalendar(itemId)
+            return CalendarResult.Form(event)
+        }
+        val calendar = if (calendarId != null) calendars.firstOrNull { it.id == calendarId } else CalendarEvents.resolve(target, calendars)
+        if (calendar == null) {
+            // Maybe the aissist calendar was just made on the web and hasn't reached the phone yet.
+            DeviceCalendar.requestSync(calendars)
+            return CalendarResult.Choose(itemId, CalendarEvents.forChooser(calendars))
+        }
+        DeviceCalendar.showAndSync(context, calendar)
+        val eventId = DeviceCalendar.insert(context, calendar.id, event)
+        db.calendarLinks().upsert(CalendarLink(itemId, eventId, calendar.id, event.startMs, now()))
+        markCalendar(itemId)
+        return CalendarResult.Added(itemId, eventId, calendar.name)
+    }
+
+    /** The Calendar app's form for an item (the user picks the calendar there). */
+    suspend fun calendarForm(itemId: String): CalendarEvent? {
+        val event = db.items().get(itemId)?.let { CalendarEvents.from(it, zone()) } ?: return null
+        markCalendar(itemId)
+        return event
+    }
+
+    /** Undo right after adding: removes the event again. */
+    suspend fun undoCalendar(itemId: String) {
+        withContext(Dispatchers.IO) {
+            val link = db.calendarLinks().get(itemId) ?: return@withContext
+            runCatching { DeviceCalendar.delete(context, link.eventId) }
+            db.calendarLinks().delete(itemId)
+        }
+        updateItem(itemId) { it.copy(calendarAt = null) }
+    }
+
+    /** Forgets events the user deleted in the calendar, so their items offer "Add to calendar" again. */
+    suspend fun pruneCalendarLinks() {
+        if (!hasCalendarAccess()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                db.calendarLinks().all().forEach { if (!DeviceCalendar.exists(context, it.eventId)) db.calendarLinks().delete(it.itemId) }
+            }
+        }
+    }
 
     // ------------------------------------------------------------------ profile and settings
 

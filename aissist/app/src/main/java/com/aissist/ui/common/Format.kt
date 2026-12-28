@@ -1,8 +1,7 @@
 package com.aissist.ui.common
 
+import com.aissist.data.EventWhen
 import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -12,13 +11,19 @@ import kotlin.math.min
 
 /** Pure formatting helpers (unit-tested). */
 object Fmt {
-    private fun parse(value: String?, zone: ZoneId): OffsetDateTime? {
-        if (value.isNullOrBlank()) return null
-        return runCatching { OffsetDateTime.parse(value) }.getOrNull()
-            ?: runCatching { LocalDateTime.parse(value).atZone(zone).toOffsetDateTime() }.getOrNull()
+    private fun at(value: String?, zone: ZoneId) = (EventWhen.parse(value, zone) as? EventWhen.At)?.instant?.atZone(zone)
+
+    private fun day(d: LocalDate, today: LocalDate, locale: Locale): String = when {
+        d == today -> "Today"
+        d == today.plusDays(1) -> "Tomorrow"
+        d.isAfter(today) && d.isBefore(today.plusDays(7)) -> d.dayOfWeek.getDisplayName(TextStyle.SHORT, locale)
+        else -> d.format(DateTimeFormatter.ofPattern("EEE d MMM", locale))
     }
 
-    /** "Tonight · 21:00", "Tomorrow · 19:30–22:00", "Sat · 20:00", "Sat 3 Jan · 10:00 → Mon 5 Jan". */
+    /**
+     * "Tonight · 21:00", "Tomorrow · 19:30–22:00", "Sat · 20:00", "Sat 3 Jan · 10:00 → Mon 5 Jan";
+     * for a date without a time: "Tomorrow", "Sat 3 Jan → Mon 5 Jan".
+     */
     fun eventTime(
         start: String?,
         end: String?,
@@ -26,22 +31,34 @@ object Fmt {
         zone: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
     ): String? {
-        val s = parse(start, zone)?.atZoneSameInstant(zone) ?: return null
+        val dayMonth = DateTimeFormatter.ofPattern("EEE d MMM", locale)
+        val endWhen = EventWhen.parse(end, zone)
+        val s = when (val w = EventWhen.parse(start, zone)) {
+            null -> return null
+            is EventWhen.On -> {
+                val last = when (endWhen) {
+                    is EventWhen.On -> endWhen.date
+                    is EventWhen.At -> endWhen.instant.atZone(zone).toLocalDate()
+                    null -> null
+                }
+                if (last == null || !last.isAfter(w.date)) return day(w.date, today, locale)
+                // A range names both dates ("Sat 2 Jan → Sun 3 Jan"), except "Today"/"Tomorrow".
+                val first = if (w.date == today || w.date == today.plusDays(1)) day(w.date, today, locale) else w.date.format(dayMonth)
+                return "$first → ${last.format(dayMonth)}"
+            }
+            is EventWhen.At -> w.instant.atZone(zone)
+        }
         val hhmm = DateTimeFormatter.ofPattern("HH:mm", locale)
         val d = s.toLocalDate()
-        val day = when {
-            d == today -> if (s.hour >= 17) "Tonight" else "Today"
-            d == today.plusDays(1) -> "Tomorrow"
-            d.isAfter(today) && d.isBefore(today.plusDays(7)) -> d.dayOfWeek.getDisplayName(TextStyle.SHORT, locale)
-            else -> d.format(DateTimeFormatter.ofPattern("EEE d MMM", locale))
-        }
-        val e = parse(end, zone)?.atZoneSameInstant(zone)
+        val dayText = day(d, today, locale).let { if (d == today && s.hour >= 17) "Tonight" else it }
+        val e = at(end, zone)
         val endPart = when {
-            e == null -> ""
-            e.toLocalDate() == d -> "–" + e.format(hhmm)
-            else -> " → " + e.format(DateTimeFormatter.ofPattern("EEE d MMM", locale))
+            e != null && e.toLocalDate() == d -> "–" + e.format(hhmm)
+            e != null -> " → " + e.format(dayMonth)
+            endWhen is EventWhen.On && endWhen.date.isAfter(d) -> " → " + endWhen.date.format(dayMonth)
+            else -> ""
         }
-        return "$day · ${s.format(hhmm)}$endPart"
+        return "$dayText · ${s.format(hhmm)}$endPart"
     }
 
     /** ("FRIDAY", "25 December") */

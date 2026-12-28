@@ -99,22 +99,22 @@ interface ItemDao {
     @Query("SELECT * FROM items WHERE interestId = :interestId AND createdAt >= :since ORDER BY createdAt DESC")
     suspend fun forInterestSince(interestId: String, since: Long): List<ItemEntity>
 
-    /** Rated or commented items, comments first, newest first. */
+    /** Rated, commented or put-in-the-calendar items, comments first, newest first. */
     @Query(
-        "SELECT * FROM items WHERE interestId = :interestId AND (rating != 0 OR comment IS NOT NULL) " +
+        "SELECT * FROM items WHERE interestId = :interestId AND (rating != 0 OR comment IS NOT NULL OR calendarAt IS NOT NULL) " +
             "ORDER BY (comment IS NULL), COALESCE(stateAt, updatedAt) DESC LIMIT :limit"
     )
     suspend fun feedbackExamples(interestId: String, limit: Int): List<ItemEntity>
 
     @Query(
         "SELECT * FROM items WHERE rating != 0 OR comment IS NOT NULL OR openedAt IS NOT NULL " +
-            "OR seenAt IS NOT NULL OR dismissedAt IS NOT NULL ORDER BY updatedAt DESC LIMIT :limit"
+            "OR seenAt IS NOT NULL OR dismissedAt IS NOT NULL OR calendarAt IS NOT NULL ORDER BY updatedAt DESC LIMIT :limit"
     )
     suspend fun withFeedback(limit: Int): List<ItemEntity>
 
     @Query(
         "SELECT COUNT(*) FROM items WHERE updatedAt > :since AND (rating != 0 OR comment IS NOT NULL " +
-            "OR openedAt IS NOT NULL OR dismissedAt IS NOT NULL)"
+            "OR openedAt IS NOT NULL OR dismissedAt IS NOT NULL OR calendarAt IS NOT NULL)"
     )
     suspend fun feedbackCountSince(since: Long): Int
 
@@ -216,15 +216,34 @@ interface PendingSyncDao {
     suspend fun get(key: String): PendingSync?
 }
 
+/** Items this phone put into a calendar (local only). */
+@Dao
+interface CalendarLinkDao {
+    @Query("SELECT * FROM calendar_links")
+    fun observeAll(): Flow<List<CalendarLink>>
+
+    @Query("SELECT * FROM calendar_links")
+    suspend fun all(): List<CalendarLink>
+
+    @Query("SELECT * FROM calendar_links WHERE itemId = :itemId")
+    suspend fun get(itemId: String): CalendarLink?
+
+    @Upsert
+    suspend fun upsert(link: CalendarLink)
+
+    @Query("DELETE FROM calendar_links WHERE itemId = :itemId")
+    suspend fun delete(itemId: String)
+}
+
 @Database(
     entities = [
         UserProfile::class, Interest::class, ItemEntity::class, RunEntity::class,
-        Instruction::class, TasteProfileVersion::class, PendingSync::class,
+        Instruction::class, TasteProfileVersion::class, PendingSync::class, CalendarLink::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
     // Keep every migration: the phone's data must survive app updates.
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -235,6 +254,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun instructions(): InstructionDao
     abstract fun taste(): TasteDao
     abstract fun pending(): PendingSyncDao
+    abstract fun calendarLinks(): CalendarLinkDao
 
     companion object {
         fun build(context: Context): AppDatabase =

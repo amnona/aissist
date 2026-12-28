@@ -50,6 +50,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,6 +85,7 @@ import com.aissist.data.ItemEntity
 import com.aissist.data.chips
 import com.aissist.data.links
 import com.aissist.ui.common.BrokenImages
+import com.aissist.ui.common.CalendarChip
 import com.aissist.ui.common.Categories
 import com.aissist.ui.common.CategoryPill
 import com.aissist.ui.common.UrgencyBadge
@@ -117,6 +120,10 @@ fun ItemPagerSheet(
     onHide: (String) -> Unit,
     onAskForMore: (ItemEntity) -> Unit,
     onPageChanged: (String) -> Unit = {},
+    inCalendar: (String) -> Boolean = { false },
+    onAddToCalendar: (String) -> Unit = {},
+    /** Messages show inside the sheet too (the screen's own snackbar is hidden behind it). */
+    snackbar: SnackbarHostState? = null,
 ) {
     val pageIds = remember { mutableStateListOf(*ids.toTypedArray()) }
     val pager = rememberPagerState(initialPage = ids.indexOf(startId).coerceAtLeast(0)) { pageIds.size }
@@ -183,25 +190,30 @@ fun ItemPagerSheet(
                 onNext = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
             )
         }
-        HorizontalPager(
-            state = pager,
-            key = { pageIds.getOrElse(it) { "gone-$it" } },
-            pageSpacing = 16.dp,
-            beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize(),
-        ) { page ->
-            val id = pageIds.getOrNull(page) ?: return@HorizontalPager
-            val item = lookup(id) ?: return@HorizontalPager
-            ItemDetailPage(
-                item = item,
-                initialDraft = drafts[id],
-                onDraft = { drafts[id] = it },
-                onRate = { onRate(item, it) },
-                onOpenLink = { onOpenLink(id) },
-                onSend = { text, chips -> drafts.remove(id); onComment(id, text, chips) },
-                onHide = { hide(id) },
-                onAskForMore = { onAskForMore(item) },
-            )
+        Box(Modifier.fillMaxSize()) {
+            HorizontalPager(
+                state = pager,
+                key = { pageIds.getOrElse(it) { "gone-$it" } },
+                pageSpacing = 16.dp,
+                beyondViewportPageCount = 1,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                val id = pageIds.getOrNull(page) ?: return@HorizontalPager
+                val item = lookup(id) ?: return@HorizontalPager
+                ItemDetailPage(
+                    item = item,
+                    initialDraft = drafts[id],
+                    onDraft = { drafts[id] = it },
+                    onRate = { onRate(item, it) },
+                    onOpenLink = { onOpenLink(id) },
+                    onSend = { text, chips -> drafts.remove(id); onComment(id, text, chips) },
+                    onHide = { hide(id) },
+                    onAskForMore = { onAskForMore(item) },
+                    inCalendar = inCalendar(id),
+                    onAddToCalendar = { onAddToCalendar(id) },
+                )
+            }
+            snackbar?.let { SnackbarHost(it, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) }
         }
     }
 }
@@ -235,6 +247,8 @@ private fun ItemDetailPage(
     onSend: (String, List<String>) -> Unit,
     onHide: () -> Unit,
     onAskForMore: () -> Unit,
+    inCalendar: Boolean,
+    onAddToCalendar: () -> Unit,
 ) {
     val context = LocalContext.current
     var chips by remember(item.id) { mutableStateOf(initialDraft?.chips ?: item.chips()) }
@@ -279,6 +293,7 @@ private fun ItemDetailPage(
         Spacer(Modifier.height(12.dp))
         Text(item.title, style = MaterialTheme.typography.headlineSmall)
         EventMeta(item, Modifier.padding(top = 10.dp))
+        if (inCalendar || item.isUpcomingEvent()) CalendarChip(inCalendar, accent, onAddToCalendar, Modifier.padding(top = 4.dp))
         listOfNotNull(item.sourceName, item.interestTitle).distinct().takeIf { it.isNotEmpty() }?.let {
             Text(it.joinToString(" · "), style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))

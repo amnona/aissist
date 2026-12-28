@@ -54,8 +54,10 @@ object Schemas {
         "url" to Schema.strOrNull("the candidate's URL, copied exactly; null if none"),
         "source_name" to Schema.strOrNull("publisher / venue / feed name"),
         "image_url" to Schema.strOrNull("the candidate's image URL if given, else null"),
-        "event_start" to Schema.strOrNull("ISO 8601 start time with offset if it is an event, else null"),
-        "event_end" to Schema.strOrNull("ISO 8601 end time with offset, else null"),
+        "event_start" to Schema.strOrNull(
+            "if it is an event: ISO 8601 start time with offset, or just the date (YYYY-MM-DD) when the time is unknown; else null",
+        ),
+        "event_end" to Schema.strOrNull("ISO 8601 end time with offset (or end date YYYY-MM-DD), else null"),
         "location" to Schema.strOrNull("venue / place, else null"),
         "relevance" to Schema.num("0.0-1.0 how strongly this matches the user"),
         "urgency" to Schema.enumOf(URGENCIES, "today = happens or matters today; soon = within a week; fyi = no deadline"),

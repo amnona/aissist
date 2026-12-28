@@ -29,6 +29,16 @@ Without `app/google-services.json` the app builds and works fully, but cloud syn
 
 The digest is prepared every day at your digest time (Settings → *Daily digest at*). An hourly check also catches up if the phone was off. *Refresh suggestions now* (Settings) runs one right away: a progress card on Today and the Settings row show each interest as it finishes, and a notification says when it's done, even if you already got one today. The new suggestions replace Today's, and the replaced ones move to the Archive.
 
+## Add to calendar
+
+Items with a date (a gig, a seminar, a garden task's week) have a calendar button on the card and *Add to calendar* in the detail view. The first time, Android asks for calendar access.
+
+Events go straight into your Google calendar named **aissist** if you have one. Create it once in Google Calendar on the web: *Other calendars* → **+** → *Create new calendar*, and name it `aissist` (the Android Calendar app can't create calendars). It reaches the phone with the next calendar sync, and aissist uses it from then on; Google syncs the events to your account like any others. Until it exists, aissist asks which calendar to use (tick *Use it from now on* to keep that choice), or you can pick the Calendar app's own form. Settings → *Calendar for events* changes the choice.
+
+- Timed events get a reminder an hour before. An event without an end time is taken to last two hours (music, events) or one hour (anything else). An item with only a date becomes an all-day event.
+- *Undo* in the message takes the event out again. Once it's added, the button opens the event in Calendar; if you delete it there, the button offers to add it again.
+- Adding an item to the calendar counts as strong positive feedback, as strong as a 👍.
+
 ## Costs
 
 You pay OpenRouter directly. A typical day is one curation call per interest, one ordering/headline call, about $0.01 per web search, and an occasional taste-profile rewrite. That usually comes to a few cents a day with the default models. Settings → *OpenRouter* shows what the key has used and what digests cost this month, and lets you change the three model ids.
@@ -62,8 +72,8 @@ You pay OpenRouter directly. A typical day is one curation call per interest, on
 |---|---|
 | **Today** | The newest refresh. At the top, a summary card shows when it ran, whether it was automatic or triggered by you, and each interest's result: how many items it added, nothing new (and why), or failed (and why). Tap an interest there to see only its items; tap the card's header to fold it. Below are the headline, weather, and the items in a random order that stays the same for the refresh. Swipe right for 👍 or left for 👎. Tap an item for details, then swipe left/right to page through the others; when you close it, the list is at the item you were last reading. **Filter** in the bottom bar narrows the list to one interest. If the whole refresh failed, the summary card says why and offers *Try again*. Pull to refresh syncs with the cloud copy. |
 | **Archive** | Every earlier refresh (one card each: when, automatic or triggered, item count, failed interests), with search and filters over all items. |
-| **Detail view** | Summary, why it was picked, and extras your requests asked for (an abstract, a video, tickets). Reason chips, a comment, and *Ask aissist to add something to items like this*. |
-| **Settings** | Your interests, *What aissist knows about me* (taste profile), your requests, about you, location, digest time, language. Also *OpenRouter* (key, spend, models), *Cloud sync*, notifications, *Refresh suggestions now* (with live status and the last refresh's result), and *Import from an aissist server*. |
+| **Detail view** | Summary, why it was picked, and extras your requests asked for (an abstract, a video, tickets). *Add to calendar* for items with a date. Reason chips, a comment, and *Ask aissist to add something to items like this*. |
+| **Settings** | Your interests, *What aissist knows about me* (taste profile), your requests, about you, location, digest time, language. Also *OpenRouter* (key, spend, models), *Cloud sync*, notifications, *Refresh suggestions now* (with live status and the last refresh's result), *Calendar for events*, and *Import from an aissist server*. |
 
 ## Code map (`app/src/main/java/com/aissist/`)
 
@@ -73,7 +83,7 @@ You pay OpenRouter directly. A typical day is one curation call per interest, on
   - `Prompts`: the bounded growing context (taste profile, feedback examples, reading behaviour, already shown).
   - `Enrich` (standing requests), `Profile` (taste profile), `Schedule` (when a digest is due).
   - `sources/`: RSS/Atom, arXiv, PubMed, Open-Meteo, web search.
-- `data/`: Room entities and DAOs, `RoomStore` (the engine's storage, marks changes for sync), `Repository` (what the screens use), `SettingsStore` (device settings; the OpenRouter key is sealed by `SecretBox` with the Android Keystore), and `ServerImport`.
+- `data/`: Room entities and DAOs, `RoomStore` (the engine's storage, marks changes for sync), `Repository` (what the screens use), `SettingsStore` (device settings; the OpenRouter key is sealed by `SecretBox` with the Android Keystore), `ServerImport`, and *Add to calendar*: `CalendarEvents` (item → event, which calendar; unit-tested) and `DeviceCalendar` (Android's calendar store).
 - `sync/`: `SyncCrypto`/`SyncKeys` (PBKDF2, AES-GCM, HMAC ids), `CloudSync` (Firestore push/pull, merge, tombstones), `GoogleSignIn` (Credential Manager).
 - `work/`: `DigestWorker` (morning run + hourly safety net, foreground while running), `SyncWorker` (debounced upload), notifications.
 - `ui/`: Compose screens.
@@ -84,5 +94,6 @@ You pay OpenRouter directly. A typical day is one curation call per interest, on
 - the source parsers, against the server's fixtures;
 - the OpenRouter client (strict schema, retries, web search and its fallback);
 - the pipeline end to end, with fake HTTP: the URL guard, dedupe across runs, failing sources, og:image, standing requests;
+- calendar events: times, all-day dates, default lengths, and picking the calendar;
 - the schedule rules, the sync crypto (wrong passphrase, tampering, ids bound to records), and the merge rules;
 - UI logic.

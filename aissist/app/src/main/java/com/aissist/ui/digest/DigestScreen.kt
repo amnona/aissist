@@ -41,8 +41,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -61,11 +63,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aissist.data.ItemEntity
+import com.aissist.ui.common.CalendarChooserDialog
 import com.aissist.ui.common.Categories
 import com.aissist.ui.common.Fmt
 import com.aissist.ui.common.IconBadge
@@ -73,6 +78,8 @@ import com.aissist.ui.common.ImpressionTracker
 import com.aissist.ui.common.Sources
 import com.aissist.ui.common.WeatherChip
 import com.aissist.ui.common.accent
+import com.aissist.ui.common.rememberCalendarAccess
+import com.aissist.ui.common.startCalendarActivity
 import com.aissist.ui.common.visibleFraction
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
@@ -124,13 +131,28 @@ fun DigestScreen(
         }
     }
 
-    LaunchedEffect(ui.message) {
-        ui.message?.let {
-            snackbar.showSnackbar(it)
-            vm.clearMessage()
-        }
+    LaunchedEffect(ui.message, ui.undoCalendar) {
+        val msg = ui.message ?: return@LaunchedEffect
+        val undo = ui.undoCalendar
+        val result = snackbar.showSnackbar(
+            msg, actionLabel = if (undo != null) "Undo" else null,
+            duration = if (undo != null) SnackbarDuration.Long else SnackbarDuration.Short,
+        )
+        vm.clearMessage()
+        if (result == SnackbarResult.ActionPerformed && undo != null) vm.undoCalendar(undo)
     }
     TrackImpressions(listState) { vm.seen(it) }
+
+    val context = LocalContext.current
+    val addToCalendar = rememberCalendarAccess { vm.addToCalendar(it) }
+    val calendarChoice by vm.calendarChoice.collectAsStateWithLifecycle()
+    LaunchedEffect(vm) {
+        vm.calendarIntents.collect { if (!startCalendarActivity(context, it)) vm.say("No calendar app on this phone") }
+    }
+    LifecycleResumeEffect(vm) {
+        vm.checkCalendar()
+        onPauseOrDispose { }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -187,10 +209,16 @@ fun DigestScreen(
                 }
                 items(ui.items, key = { ITEM_KEY + it.id }) { item ->
                     SwipeRateBox(onRate = { vm.rate(item, it) }, modifier = Modifier.animateItem()) {
-                        ItemCard(item, onClick = {
-                            openIds = ui.items.map { it.id }
-                            openItemId = item.id
-                        }, onRate = { vm.rate(item, it) })
+                        ItemCard(
+                            item,
+                            onClick = {
+                                openIds = ui.items.map { it.id }
+                                openItemId = item.id
+                            },
+                            onRate = { vm.rate(item, it) },
+                            inCalendar = item.id in ui.inCalendar,
+                            onAddToCalendar = { addToCalendar(item.id) },
+                        )
                     }
                 }
                 if (ui.items.isNotEmpty()) item(key = "footer") { CaughtUp() }
@@ -212,6 +240,19 @@ fun DigestScreen(
             onHide = vm::dismiss,
             onAskForMore = { askFor = it },
             onPageChanged = { pagedTo = it },
+            inCalendar = { it in ui.inCalendar },
+            onAddToCalendar = addToCalendar,
+            snackbar = snackbar,
+        )
+    }
+    calendarChoice?.let { c ->
+        CalendarChooserDialog(
+            calendars = c.calendars,
+            forItem = true,
+            reload = vm::calendars,
+            requestSync = vm::requestCalendarSync,
+            onPick = { target, rememberIt -> vm.chooseCalendar(c.itemId, target, rememberIt) },
+            onDismiss = vm::dismissCalendarChoice,
         )
     }
     askFor?.let { item ->

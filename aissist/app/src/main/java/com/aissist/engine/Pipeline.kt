@@ -100,7 +100,8 @@ fun parseIsoTime(value: String?): Pair<LocalDate, String>? {
         return it.toLocalDate() to it.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
     }
     runCatching { LocalDateTime.parse(v) }.getOrNull()?.let { return it.toLocalDate() to it.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) }
-    runCatching { LocalDate.parse(v) }.getOrNull()?.let { return it to it.atStartOfDay().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) }
+    // A date alone stays a date: the app shows it without a time and adds it to calendars as an all-day event.
+    runCatching { LocalDate.parse(v) }.getOrNull()?.let { return it to it.toString() }
     return null
 }
 

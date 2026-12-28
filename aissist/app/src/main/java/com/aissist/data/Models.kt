@@ -146,6 +146,8 @@ data class ItemEntity(
     val openCount: Int = 0,
     val linkClickedAt: Long? = null,
     val dismissedAt: Long? = null,
+    /** When the user asked to put this event in their calendar (a strong "yes", kept even if they later delete the event). */
+    val calendarAt: Long? = null,
     val dwellMs: Long = 0,
     val updatedAt: Long = 0,
 )
@@ -157,7 +159,7 @@ val ItemEntity.dismissed: Boolean get() = dismissedAt != null
 fun ItemEntity.chips(): List<String> = reasonChips
 fun ItemEntity.links(): List<ItemLink> = links
 fun ItemEntity.hasFeedback(): Boolean =
-    rating != 0 || comment != null || seenAt != null || openedAt != null || dismissedAt != null
+    rating != 0 || comment != null || seenAt != null || openedAt != null || dismissedAt != null || calendarAt != null
 
 /** Today's weather as shown in the app (from Open-Meteo). */
 @Serializable
@@ -303,6 +305,19 @@ data class PreviewResult(
     val candidates: List<PreviewCandidate> = emptyList(),
     val items: List<ItemEntity> = emptyList(),
     val note: String? = null,
+)
+
+/**
+ * An item this phone put into a calendar, and the event's id in Android's calendar store. Event ids
+ * only mean something on this phone, so these rows are never synced.
+ */
+@Entity(tableName = "calendar_links")
+data class CalendarLink(
+    @PrimaryKey val itemId: String,
+    val eventId: Long,
+    val calendarId: Long,
+    val startMs: Long,
+    val addedAt: Long,
 )
 
 /** A row change waiting to be uploaded by cloud sync ("type/id"). */

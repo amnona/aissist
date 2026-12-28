@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Payments
@@ -65,15 +66,21 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aissist.AppContainer
+import com.aissist.data.CalendarEvents
+import com.aissist.data.CalendarInfo
+import com.aissist.data.CalendarTarget
 import com.aissist.data.InterestResult
 import com.aissist.data.RefreshState
 import com.aissist.data.Repository
 import com.aissist.data.RunSummary
+import com.aissist.ui.common.CalendarChooserDialog
 import com.aissist.ui.common.Fmt
+import com.aissist.ui.common.rememberCalendarAccess
 import com.aissist.data.SettingsStore
 import com.aissist.data.Place
 import com.aissist.data.UserProfile
@@ -104,6 +111,10 @@ data class SettingsUi(
     val placeQuery: String = "",
     val places: List<Place> = emptyList(),
     val refresh: RefreshState = RefreshState(),
+    val calendarTarget: CalendarTarget = CalendarTarget.Auto,
+    val calendarSummary: String = "",
+    /** The calendar chooser is open with these calendars. */
+    val calendarChoices: List<CalendarInfo>? = null,
     val message: String? = null,
     /** The message is about a refresh: offer to open Today. */
     val messageShowsToday: Boolean = false,
@@ -246,6 +257,36 @@ class SettingsViewModel(private val repo: Repository, private val settings: Sett
     }
 
     fun messageShown() = state.update { it.copy(message = null, messageShowsToday = false) }
+
+    /** Updates the "Calendar for events" line (calendars can change outside the app). */
+    fun refreshCalendar() {
+        viewModelScope.launch {
+            val target = settings.current().calendarTarget
+            val calendars = if (repo.hasCalendarAccess()) repo.calendars() else null
+            state.update { it.copy(calendarTarget = target, calendarSummary = CalendarEvents.targetSummary(target, calendars)) }
+        }
+    }
+
+    fun openCalendarChooser() {
+        viewModelScope.launch {
+            val calendars = repo.calendars()
+            state.update { it.copy(calendarChoices = calendars) }
+        }
+    }
+
+    fun closeCalendarChooser() = state.update { it.copy(calendarChoices = null) }
+
+    fun setCalendarTarget(target: CalendarTarget) {
+        closeCalendarChooser()
+        viewModelScope.launch {
+            repo.setCalendarTarget(target)
+            refreshCalendar()
+        }
+    }
+
+    suspend fun calendars(): List<CalendarInfo> = repo.calendars()
+
+    fun requestCalendarSync(calendars: List<CalendarInfo>) = repo.requestCalendarSync(calendars)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -265,6 +306,11 @@ fun SettingsScreen(
     val snackbar = remember { SnackbarHostState() }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var pickTime by remember { mutableStateOf(false) }
+    val chooseCalendar = rememberCalendarAccess { vm.openCalendarChooser() }
+    LifecycleResumeEffect(vm) {
+        vm.refreshCalendar()
+        onPauseOrDispose { }
+    }
     LaunchedEffect(ui.message) {
         val msg = ui.message ?: return@LaunchedEffect
         val result = snackbar.showSnackbar(msg, actionLabel = if (ui.messageShowsToday) "Show" else null,
@@ -348,6 +394,8 @@ fun SettingsScreen(
                     Switch(checked = ui.notifications, onCheckedChange = vm::setNotifications)
                 }
                 RefreshRow(ui.refresh, onRefresh = vm::refreshNow, onOpenToday = onOpenToday)
+                SettingRow(Icons.Filled.CalendarMonth, "Calendar for events", ui.calendarSummary.ifBlank { "Where “Add to calendar” puts events" },
+                    onClick = { chooseCalendar("settings") })
                 SettingRow(Icons.Filled.Download, "Import from an aissist server", "Interests, requests and history from the server version",
                     onClick = { importing = true })
             }
@@ -369,6 +417,17 @@ fun SettingsScreen(
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { pickTime = false }) { Text("Cancel") } },
+        )
+    }
+    ui.calendarChoices?.let { calendars ->
+        CalendarChooserDialog(
+            calendars = calendars,
+            forItem = false,
+            current = ui.calendarTarget,
+            reload = vm::calendars,
+            requestSync = vm::requestCalendarSync,
+            onPick = { target, _ -> vm.setCalendarTarget(target) },
+            onDismiss = vm::closeCalendarChooser,
         )
     }
     if (editKey) ApiKeyDialog(container.repository, onDismiss = { editKey = false }, onSaved = { vm.say(it); vm.loadKeyInfo() })

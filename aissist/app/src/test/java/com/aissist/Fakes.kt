@@ -67,7 +67,7 @@ class FakeStore(
     override suspend fun itemsForInterestSince(interestId: String, since: Long) =
         items.filter { it.interestId == interestId && it.createdAt >= since }
     override suspend fun feedbackExamples(interestId: String, limit: Int) =
-        items.filter { it.interestId == interestId && (it.rating != 0 || it.comment != null) }.take(limit)
+        items.filter { it.interestId == interestId && (it.rating != 0 || it.comment != null || it.calendarAt != null) }.take(limit)
     override suspend fun itemsWithFeedback(limit: Int) = items.filter { it.rating != 0 || it.comment != null }.take(limit)
     override suspend fun feedbackCountSince(since: Long) = items.count { it.updatedAt > since && it.rating != 0 }
     override suspend fun instructions() = instructions.toList()

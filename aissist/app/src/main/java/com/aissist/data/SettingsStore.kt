@@ -26,6 +26,8 @@ data class AppSettings(
     val lastPullNanos: Int = 0,
     val lastSyncAt: Long? = null,
     val lastSyncError: String? = null,
+    /** Where "Add to calendar" puts events. */
+    val calendarTarget: CalendarTarget = CalendarTarget.Auto,
 ) {
     /** The app works once it has an OpenRouter key (it may also come from cloud sync). */
     val isConfigured: Boolean get() = hasApiKey
@@ -45,6 +47,7 @@ class SettingsStore(private val context: Context) {
         val pullN = intPreferencesKey("sync_last_pull_n")
         val syncAt = longPreferencesKey("sync_last_at")
         val syncError = stringPreferencesKey("sync_last_error")
+        val calendar = stringPreferencesKey("calendar_target")
     }
 
     @Volatile private var cachedKey: String? = null
@@ -62,6 +65,7 @@ class SettingsStore(private val context: Context) {
             lastPullNanos = p[K.pullN] ?: 0,
             lastSyncAt = p[K.syncAt],
             lastSyncError = p[K.syncError],
+            calendarTarget = CalendarTarget.decode(p[K.calendar]),
         )
     }
 
@@ -110,6 +114,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setNotifications(on: Boolean) {
         context.dataStore.edit { it[K.notifications] = on }
+    }
+
+    suspend fun setCalendarTarget(target: CalendarTarget) {
+        context.dataStore.edit { p -> target.encode()?.let { p[K.calendar] = it } ?: p.remove(K.calendar) }
     }
 
     suspend fun setLastNotified(date: String) {

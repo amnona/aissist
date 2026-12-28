@@ -95,6 +95,11 @@ class SyncTest {
         assertEquals("too far", m2.comment)
         assertEquals(listOf("Too far"), m2.reasonChips)
         assertEquals(mergeItems(m2, m2), m2)
+        // "Added to calendar" on one phone survives a later change on the other.
+        val d = base.copy(calendarAt = 15, updatedAt = 15)
+        val e = base.copy(seenAt = 30, updatedAt = 30)
+        assertEquals(15L, mergeItems(d, e).calendarAt)
+        assertEquals(15L, mergeItems(e, d).calendarAt)
     }
 
     @Test fun oneDigestPerRunNewestFirst() {

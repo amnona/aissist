@@ -26,6 +26,7 @@ fun mergeItems(a: ItemEntity, b: ItemEntity): ItemEntity {
         openedAt = minOf(newer.openedAt, older.openedAt),
         linkClickedAt = minOf(newer.linkClickedAt, older.linkClickedAt),
         dismissedAt = minOf(newer.dismissedAt, older.dismissedAt),
+        calendarAt = minOf(newer.calendarAt, older.calendarAt),
         openCount = maxOf(a.openCount, b.openCount),
         dwellMs = maxOf(a.dwellMs, b.dwellMs),
         updatedAt = maxOf(a.updatedAt, b.updatedAt),
